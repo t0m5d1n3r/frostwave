@@ -1,152 +1,158 @@
 <p align="center">
-  <a href="https://github.com/t0m5d1n3r/frostwave/releases/latest"><img src="bilder/banner-en.png" width="100%" alt="Frostwave: fans, pump and lights. One tiny app instead of three."></a>
+  <a href="https://github.com/t0m5d1n3r/frostwave/releases/latest"><img src="bilder/banner-en.svg" width="100%" alt="Frostwave: fans, pump and lights. Detected. Picked. Running."></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/t0m5d1n3r/frostwave/releases/latest"><img src="https://img.shields.io/github/v/release/t0m5d1n3r/frostwave?style=flat-square&label=release&color=14a9ef&labelColor=0b1026" alt="Latest release"></a>
+  <a href="https://github.com/t0m5d1n3r/frostwave/releases/latest"><img src="https://img.shields.io/github/v/release/t0m5d1n3r/frostwave?style=flat-square&label=release&color=14a9ef&labelColor=0b1026" alt="release"></a>
   <img src="https://img.shields.io/badge/Windows-11-3f8cf3?style=flat-square&labelColor=0b1026" alt="Windows 11">
-  <img src="https://img.shields.io/badge/Rust-native-5a6ff4?style=flat-square&logo=rust&logoColor=white&labelColor=0b1026" alt="Made with Rust">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--2.0+-6a55f5?style=flat-square&labelColor=0b1026" alt="License: GPL-2.0-or-later"></a>
-</p>
-
-<p align="center">
-  <b>English</b> &nbsp;·&nbsp; <a href="README.de.md">Deutsch</a>
+  <img src="https://img.shields.io/badge/Rust-native-5a6ff4?style=flat-square&logo=rust&logoColor=white&labelColor=0b1026" alt="Rust">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--2.0+-6a55f5?style=flat-square&labelColor=0b1026" alt="GPL-2.0-or-later"></a>
 </p>
 
 <p align="center">
   <a href="https://github.com/t0m5d1n3r/frostwave/releases/latest/download/Frostwave-Setup.exe"><img src="bilder/download-en.png" width="300" alt="Download for Windows"></a>
 </p>
 
+<p align="center"><b>English</b> &nbsp;·&nbsp; <a href="README.de.md">Deutsch</a></p>
+
 <p align="center">
-  <a href="#-highlights">Highlights</a> ·
-  <a href="#-ten-looks-or-your-own">Skins</a> ·
-  <a href="#-hardware">Hardware</a> ·
-  <a href="#-install">Install</a> ·
-  <a href="#-build-from-source">Build</a>
+  <a href="#features">Features</a> · <a href="#quick-start">Quick start</a> · <a href="#compatibility">Compatibility</a> · <a href="#faq">FAQ</a> · <a href="#contributing">Contributing</a>
 </p>
 
 ---
 
-**Frostwave started as a replacement for L-Connect 3, AI Suite 3 and Armoury Crate on one PC. Now it detects your hardware during setup and lets you pick what it controls.** It notices when you start a game, turns up the cooling and goes quiet again afterwards.
+**Frostwave controls fans, water pump and RGB lighting from one small Windows app.** It cools harder when you start a game and goes quiet again when you quit. No account, no telemetry, no browser engine.
 
 > [!IMPORTANT]
-> Frostwave talks directly to hardware. Only the [devices marked as tested](#-hardware) have been tried on a real PC. Everything else follows public documentation and needs your feedback.
+> Frostwave is young. It has been tested on one PC, and [the compatibility list](#compatibility) shows exactly what that covers. For everything else, [your report](#contributing) helps.
 
-## ⚡ Highlights
+## Features
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>🎮 Knows when you play</h3>
-      Start a game: fans go to 1200 rpm, the pump to 60 %. Quit it: everything returns to where it was. You can change these values, even for each game.
-    </td>
-    <td width="50%" valign="top">
-      <h3>🌡️ Cools your way</h3>
-      Four profiles from quiet to full power, plus draggable temperature curves for fans and pump.
-    </td>
-  </tr>
-  <tr>
-    <td valign="top">
-      <h3>🛡️ Throttle guard</h3>
-      At 90 °C everything goes to maximum. It steps down slowly after a few minutes, so the fans don't keep surging.
-    </td>
-    <td valign="top">
-      <h3>🪶 Really small</h3>
-      One 1.6 MB file that draws its own interface. No browser engine, no runtime, no driver of its own.
-    </td>
-  </tr>
-</table>
+### Finds your hardware during setup
 
-### 🌈 One wave through the whole case
+Setup looks for motherboard, fan controllers, memory, keyboard and mouse. You switch on what Frostwave should control. You can change that later on the System page.
 
-Fans, motherboard, RGB headers, memory and keyboard show the same effect in sync. Choose from 22 effects.
+<p align="center"><img src="bilder/setup-en.webp" width="560" alt="Animation of setup with example devices: search, pick devices, choose options, done"></p>
+
+### Knows when you play
+
+Start a game and the fans go to 1200 rpm, the pump to 60 %. Quit, and everything returns to normal. All values are adjustable, even per game.
+
+<p align="center"><img src="bilder/spiel-en.svg" width="100%" alt="Animation: when a game starts, the fans go from 800 to 1200 rpm and back afterwards"></p>
+
+### Sends one wave through the whole case
+
+Fans, motherboard, memory and keyboard show the same effect in sync. There are 22 effects to choose from.
 
 <p align="center"><img src="bilder/licht.svg" width="100%" alt="Animation: one colour wave runs through fans, memory and keyboard"></p>
 
-## 🎨 Ten looks, or your own
+### Looks the way you like
 
-Velvet, steel, synthwave, northern lights and more. Or load your own picture: Frostwave crops it, picks matching colours and keeps the text readable.
+Pick one of ten skins or load your own picture. Frostwave crops it, picks matching colours and keeps the text readable.
 
 <p align="center"><img src="bilder/skins-en.webp" width="100%" alt="Animation: Frostwave switching between its ten skins"></p>
 
-## 📊 Measured, not promised
+### And also
 
-| | On the development PC |
-|---|---|
-| Installer and app together | **1.6 MB** |
-| Opening the window | **about 0.1 s** |
-| Memory with the window open | **about 30 MB** |
-| CPU with a colour wave on all devices | **under 2 %** of total capacity (8 threads) |
+- **Throttle guard:** at 90 °C everything goes to maximum, then steps down slowly so the fans don't keep surging.
+- **Pump protection:** full cooling and a warning if the pump stops.
+- **Profiles and curves:** automatic, quiet, performance and manual, plus draggable temperature curves.
+- **Dark when you are away:** lights go off when the PC is locked, when the screen is off or on a schedule.
+- **English and German:** follows Windows, or switch it yourself.
 
-## 🔧 Hardware
-
-Setup looks for motherboard, fan controllers, memory, keyboard and mouse. You then switch on what Frostwave should control. You can change it later on the System page.
-
-### Tested on a real PC
-
-| Device | What Frostwave controls |
-|---|---|
-| **ASUS ROG Crosshair VIII Dark Hero** | Pump, temperature, Aura lighting, two RGB and two ARGB headers |
-| **Lian Li wireless fans, CL series** | Speed and lighting through the wireless controller |
-| **G.Skill RGB memory** | Lighting |
-| **ASUS ROG Azoth** | Lighting (ISO layout) |
-
-### Built from public documentation, not tested yet
-
-| Device | What Frostwave controls | On by default |
-|---|---|---|
-| **Keyboards, mice and more with HID LampArray** (Windows Dynamic Lighting), any brand | Lighting | Yes |
-| **Hundreds of RGB devices through [OpenRGB](https://openrgb.org)**, for example Corsair, Razer, Logitech, MSI, Gigabyte, ASRock | Lighting, in sync | Yes, while OpenRGB runs with its SDK server on |
-| **Corsair Commander Pro**, Obsidian 1000D | Fans | No |
-| **NZXT Smart Device V2, RGB & Fan Controller** | Fans | No |
-| **NZXT Kraken X, Z, 2023, Elite** | Pump, fans | No |
-| **About 170 ASUS motherboards** (300, 400 and 500 series) | Processor temperature only, if the board has the same fan chip | Yes |
-
-### What it cannot do
-
-- Control fans plugged into motherboards other than the Crosshair VIII Dark Hero. The fan chip is wired differently on every model, and a wrong value could stop a pump.
-- Read the processor temperature on other brands. Temperature curves and the throttle guard do nothing there.
-- Control devices that are only detected. Setup shows them without a switch.
-
-If a device misbehaves, switch it off on the System page and [open an issue](https://github.com/t0m5d1n3r/frostwave/issues). If Windows controls the same lights, turn off Dynamic Lighting for that device in Windows Settings.
-
-## 📦 Install
-
-<img align="right" src="bilder/installer-en.jpg" width="340" alt="Frostwave installer">
+## Quick start
 
 1. Download [**Frostwave-Setup.exe**](https://github.com/t0m5d1n3r/frostwave/releases/latest/download/Frostwave-Setup.exe) and run it.
-2. Check the detected devices, choose autostart and shortcuts, then click **Install**.
-3. Close or uninstall L-Connect, AI Suite and Armoury Crate. Otherwise two apps fight over the same devices.
-
-Frostwave speaks English and German. It follows your Windows language; you can switch in the installer or on the System page.
-
-To remove it, go to Settings → Apps → Frostwave. You can keep your settings.
-
-<br clear="right">
+2. Check the detected devices, then click **Next** and **Install**.
+3. Close or uninstall other control software such as L-Connect, AI Suite, Armoury Crate, iCUE or NZXT CAM. Two apps on the same device get in each other's way.
 
 > [!NOTE]
-> The file is not signed, so Windows may warn you the first time. Administrator rights are required to reach the fan chip and the BIOS interface.
+> The file is not signed, so Windows may warn you the first time. The SHA-256 checksum is in the [release notes](https://github.com/t0m5d1n3r/frostwave/releases/latest). Frostwave needs administrator rights to reach the fan chip and the BIOS interface.
+
+## Compatibility
+
+✅ tested on a real PC &nbsp;·&nbsp; 🧪 built from public documentation, not tested yet
+
+| | Device | Fans and pump | Lighting | On by default |
+|:-:|---|---|---|:-:|
+| ✅ | ASUS ROG Crosshair VIII Dark Hero | Pump, temperature | Board, 2 RGB and 2 ARGB headers | Yes |
+| ✅ | Lian Li wireless fans, CL series | Fans | Yes | Yes |
+| ✅ | G.Skill RGB memory, on the board above | – | Yes | Yes |
+| ✅ | ASUS ROG Azoth, ISO layout | – | Yes | Yes |
+| 🧪 | Any brand with [HID LampArray](https://learn.microsoft.com/windows-hardware/design/component-guidelines/dynamic-lighting-devices) (Windows Dynamic Lighting) | – | Yes | Yes |
+| 🧪 | [Devices supported by OpenRGB](https://openrgb.org/devices.html), such as many from Corsair, Razer, Logitech, MSI and Gigabyte | – | While OpenRGB runs with its SDK server on | Yes |
+| 🧪 | Corsair Commander Pro, Obsidian 1000D | Fans | – | No |
+| 🧪 | NZXT Smart Device V2, RGB & Fan Controller | Fans | – | No |
+| 🧪 | NZXT Kraken X, Z, 2023 and Elite | Pump, and fans except on Kraken X | – | No |
+| 🧪 | About 170 ASUS motherboards, 300 to 500 series | Temperature only, if they use the same fan chip | – | Yes |
+
+**Known limits**
+
+- Fans plugged into any other motherboard cannot be controlled. The fan chip is wired differently on every model, and a wrong value could stop a pump.
+- Without a processor temperature, curves and throttle guard do nothing. This applies to every motherboard not listed above.
+- Devices without a switch are only detected, not controlled.
+
+## Small on purpose
+
+| Measured on the development PC | |
+|---|---|
+| Installer and app in one file | **1.6 MB** |
+| Opening the window | **about 0.1 s** |
+| Memory with the window open | **about 40 MB** |
+| CPU with one wave on all devices during a game | **about 1 %** of total capacity (8 threads) |
+
+## FAQ
 
 <details>
-<summary><b>Keyboard shortcuts</b></summary>
+<summary><b>Is it safe for my hardware?</b></summary>
+<br>
+
+Frostwave writes only to devices it knows. Untested cooling stays off until you switch it on. When you quit, normal values are restored. Still, **use it at your own risk** and watch the temperatures after the first start.
+
+</details>
+
+<details>
+<summary><b>My device is listed but has no switch. Why?</b></summary>
+<br>
+
+Frostwave recognises it but has no way to control it. If it is an RGB device, install [OpenRGB](https://openrgb.org), start its SDK server and click **Search again** on the System page.
+
+</details>
+
+<details>
+<summary><b>The lights flicker or change on their own</b></summary>
+<br>
+
+Another program is probably controlling them too. Close the vendor's software and turn off Dynamic Lighting for that device under Windows Settings → Personalisation → Dynamic Lighting.
+
+</details>
+
+<details>
+<summary><b>Which keyboard shortcuts are there?</b></summary>
 <br>
 
 | Keys | Action |
 |---|---|
-| `Ctrl` + `Alt` + `F5` … `F8` | Profile: automatic, quiet, performance, manual |
-| `Ctrl` + `Alt` + `F9` | Lights on or off |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>F5</kbd> … <kbd>F8</kbd> | Profile: automatic, quiet, performance, manual |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>F9</kbd> | Lights on or off |
 
 </details>
 
 <details>
-<summary><b>How safe is it?</b></summary>
+<summary><b>How do I update or remove it?</b></summary>
 <br>
 
-If the pump stops, the pump protection steps in. When you quit, Frostwave restores the devices' normal values. Still, **use it at your own risk** and keep an eye on temperatures after the first start.
+To update, run the new setup; your settings stay. To remove it, go to Windows Settings → Apps → Frostwave. You can keep your settings.
 
 </details>
 
-## 🦀 Build from source
+## Contributing
+
+The most useful thing you can do is try Frostwave on hardware marked 🧪 and [**send a device report**](https://github.com/t0m5d1n3r/frostwave/issues/new/choose). Reports that something works count just as much as bugs. See [CONTRIBUTING.md](CONTRIBUTING.md) for code changes.
+
+<details>
+<summary><b>Build from source</b></summary>
+<br>
 
 ```sh
 git clone https://github.com/t0m5d1n3r/frostwave
@@ -154,14 +160,17 @@ cd frostwave
 cargo build --release
 ```
 
-The project is built with the `x86_64-pc-windows-gnu` target, which needs `dlltool.exe` in your path. The installer is the same program: copy `Frostwave.exe` and name the copy `Frostwave-Setup.exe`. `cargo test` runs without real devices.
+The project uses the `x86_64-pc-windows-gnu` target, which needs `dlltool.exe` in your path. The installer is the same program: copy `Frostwave.exe` and name the copy `Frostwave-Setup.exe`. `cargo test` runs without real devices.
 
-## 💙 Credits
+</details>
 
-- [OpenRGB](https://openrgb.org): LED numbers of the ROG Azoth (GPL-2.0-or-later).
-- [Linux kernel](https://kernel.org) drivers corsair-cpro, nzxt-smart2, nzxt-kraken3 and nct6775: commands for fan controllers and the list of ASUS boards (GPL-2.0-or-later).
-- [ArduinoHidForWindows](https://github.com/microsoft/ArduinoHidForWindows): report layout of HID LampArray (MIT).
-- [tinyuz](https://github.com/sisong/tinyuz): the format used for fan animations. The encoder here is an independent implementation.
-- The wireless fan protocol was worked out by examining the vendor's software, so the fans can run without it. No vendor code or files are included.
+## Credits
 
-Frostwave is licensed under [GPL-2.0-or-later](LICENSE). It is a private project with no connection to ASUS, Lian Li, G.Skill or any other manufacturer named here. All trademarks belong to their owners.
+- [OpenRGB](https://openrgb.org): LED numbers of the ROG Azoth, SDK protocol
+- [Linux kernel](https://kernel.org): commands from corsair-cpro, nzxt-smart2, nzxt-kraken3 and nct6775
+- [ArduinoHidForWindows](https://github.com/microsoft/ArduinoHidForWindows): HID LampArray report layout
+- [tinyuz](https://github.com/sisong/tinyuz): format of the fan animations; the encoder here is an independent implementation
+
+The wireless fan protocol was worked out by examining the vendor's software. No vendor code or files are included.
+
+Licensed under [GPL-2.0-or-later](LICENSE). Private project, not affiliated with any manufacturer named here. All trademarks belong to their owners.

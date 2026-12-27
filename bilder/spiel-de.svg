@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 240" role="img" aria-label="Animation: Startet ein Spiel, steigen die Lüfter von 800 auf 1200 U/min; danach geht es zurück">
+<style>text{font:600 17px 'Segoe UI',system-ui,sans-serif;fill:#9fb0d8}.z{fill:#e8f7ff;font-size:22px}.k{stroke-dasharray:1000;animation:k 7s linear infinite}.s{animation:s 7s linear infinite}
+@keyframes k{0%{stroke-dashoffset:1000}80%,100%{stroke-dashoffset:0}}@keyframes s{0%,24%{opacity:.15}30%,54%{opacity:1}62%,100%{opacity:.15}}
+@media(prefers-reduced-motion:reduce){.k,.s{animation:none}.k{stroke-dashoffset:0}}</style>
+<defs><linearGradient id="v"><stop stop-color="#14a9ef"/><stop offset=".5" stop-color="#ff0091"/><stop offset="1" stop-color="#14a9ef"/></linearGradient></defs>
+<rect x=".5" y=".5" width="999" height="239" rx="22" fill="#070a1c" stroke="#232b52"/>
+<g class="s"><rect x="360" y="24" width="360" height="192" rx="16" fill="#ff009118" stroke="#ff009155"/><text x="540" y="54" text-anchor="middle" style="fill:#ff7cc4">Spiel läuft</text></g>
+<path d="M60 168H330C360 168 360 84 390 84H690C720 84 720 168 750 168H940" fill="none" stroke="#1b2347" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<path class="k" pathLength="1000" d="M60 168H330C360 168 360 84 390 84H690C720 84 720 168 750 168H940" fill="none" stroke="url(#v)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="60" y="50">Lüfter</text><text class="z" x="60" y="146">800 U/min</text><text class="z" x="540" y="122" text-anchor="middle">1200 U/min</text><text class="z" x="940" y="146" text-anchor="end">800 U/min</text>
+</svg>

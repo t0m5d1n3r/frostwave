@@ -1,152 +1,158 @@
 <p align="center">
-  <a href="https://github.com/t0m5d1n3r/frostwave/releases/latest"><img src="bilder/banner-de.png" width="100%" alt="Frostwave: Lüfter, Pumpe und Licht. Ein Winzling statt drei Programmen."></a>
+  <a href="https://github.com/t0m5d1n3r/frostwave/releases/latest"><img src="bilder/banner-de.svg" width="100%" alt="Frostwave: Lüfter, Pumpe und Licht. Erkannt. Ausgewählt. Läuft."></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/t0m5d1n3r/frostwave/releases/latest"><img src="https://img.shields.io/github/v/release/t0m5d1n3r/frostwave?style=flat-square&label=version&color=14a9ef&labelColor=0b1026" alt="Neueste Version"></a>
+  <a href="https://github.com/t0m5d1n3r/frostwave/releases/latest"><img src="https://img.shields.io/github/v/release/t0m5d1n3r/frostwave?style=flat-square&label=Version&color=14a9ef&labelColor=0b1026" alt="Version"></a>
   <img src="https://img.shields.io/badge/Windows-11-3f8cf3?style=flat-square&labelColor=0b1026" alt="Windows 11">
-  <img src="https://img.shields.io/badge/Rust-nativ-5a6ff4?style=flat-square&logo=rust&logoColor=white&labelColor=0b1026" alt="Gebaut mit Rust">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/lizenz-GPL--2.0+-6a55f5?style=flat-square&labelColor=0b1026" alt="Lizenz: GPL-2.0-or-later"></a>
-</p>
-
-<p align="center">
-  <a href="README.md">English</a> &nbsp;·&nbsp; <b>Deutsch</b>
+  <img src="https://img.shields.io/badge/Rust-nativ-5a6ff4?style=flat-square&logo=rust&logoColor=white&labelColor=0b1026" alt="Rust">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/Lizenz-GPL--2.0+-6a55f5?style=flat-square&labelColor=0b1026" alt="GPL-2.0-or-later"></a>
 </p>
 
 <p align="center">
   <a href="https://github.com/t0m5d1n3r/frostwave/releases/latest/download/Frostwave-Setup.exe"><img src="bilder/download-de.png" width="300" alt="Für Windows laden"></a>
 </p>
 
+<p align="center"><a href="README.md">English</a> &nbsp;·&nbsp; <b>Deutsch</b></p>
+
 <p align="center">
-  <a href="#-das-kann-es">Funktionen</a> ·
-  <a href="#-zehn-skins-oder-dein-eigener">Skins</a> ·
-  <a href="#-hardware">Hardware</a> ·
-  <a href="#-installieren">Installieren</a> ·
-  <a href="#-selbst-bauen">Selbst bauen</a>
+  <a href="#funktionen">Funktionen</a> · <a href="#schnellstart">Schnellstart</a> · <a href="#kompatibilität">Kompatibilität</a> · <a href="#fragen-und-antworten">Fragen</a> · <a href="#mitmachen">Mitmachen</a>
 </p>
 
 ---
 
-**Frostwave begann als Ersatz für L-Connect 3, AI Suite 3 und Armoury Crate auf einem einzigen PC. Jetzt erkennt es bei der Installation deine Hardware, und du wählst aus, was es steuert.** Es merkt, wenn du ein Spiel startest, dreht die Kühlung auf und wird danach wieder leise.
+**Frostwave steuert Lüfter, Wasserpumpe und RGB-Licht mit einem kleinen Windows-Programm.** Es kühlt stärker, wenn du ein Spiel startest, und wird danach wieder leise. Ohne Konto, ohne Datensammeln, ohne eingebauten Browser.
 
 > [!IMPORTANT]
-> Frostwave greift direkt auf Hardware zu. An einem echten PC erprobt sind nur die [als getestet genannten Geräte](#-hardware). Alles andere folgt öffentlicher Dokumentation und braucht deine Rückmeldung.
+> Frostwave ist noch jung. Getestet ist es auf einem einzigen PC; die [Kompatibilitätsliste](#kompatibilität) zeigt genau, was das umfasst. Bei allem anderen hilft [deine Rückmeldung](#mitmachen).
 
-## ⚡ Das kann es
+## Funktionen
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>🎮 Merkt, wenn du spielst</h3>
-      Spiel an: Die Lüfter laufen mit 1200 U/min, die Pumpe mit 60 %. Spiel aus: Alles ist wieder wie vorher. Die Werte sind frei wählbar, auch für jedes Spiel einzeln.
-    </td>
-    <td width="50%" valign="top">
-      <h3>🌡️ Kühlt nach deinem Plan</h3>
-      Vier Profile von leise bis volle Leistung, dazu Temperaturkurven für Lüfter und Pumpe zum Ziehen.
-    </td>
-  </tr>
-  <tr>
-    <td valign="top">
-      <h3>🛡️ Drosselschutz</h3>
-      Bei 90 °C geht alles auf Maximum. Zurück geht es erst nach einigen Minuten und in Stufen, damit die Lüfter nicht ständig aufheulen.
-    </td>
-    <td valign="top">
-      <h3>🪶 Wirklich klein</h3>
-      Eine Datei mit 1,6 MB, die ihre Oberfläche selbst zeichnet. Kein Browser, keine Laufzeitumgebung, kein eigener Treiber.
-    </td>
-  </tr>
-</table>
+### Erkennt deine Hardware beim Setup
 
-### 🌈 Eine Welle durchs ganze Gehäuse
+Das Setup sucht Mainboard, Lüftersteuerungen, RAM, Tastatur und Maus. Du schaltest ein, was Frostwave steuern soll. Ändern kannst du das später auf der Seite System.
 
-Lüfter, Mainboard, RGB-Anschlüsse, RAM und Tastatur zeigen denselben Effekt im Gleichtakt. Zur Wahl stehen 22 Effekte.
+<p align="center"><img src="bilder/setup-de.webp" width="560" alt="Animation des Setups mit Beispielgeräten: suchen, Geräte wählen, Optionen wählen, fertig"></p>
+
+### Merkt, wenn du spielst
+
+Startet ein Spiel, laufen die Lüfter mit 1200 U/min und die Pumpe mit 60 %. Danach gelten wieder die normalen Werte. Alles ist einstellbar, auch für jedes Spiel einzeln.
+
+<p align="center"><img src="bilder/spiel-de.svg" width="100%" alt="Animation: Startet ein Spiel, steigen die Lüfter von 800 auf 1200 U/min; danach geht es zurück"></p>
+
+### Schickt eine Welle durchs ganze Gehäuse
+
+Lüfter, Mainboard, RAM und Tastatur zeigen synchron denselben Effekt. 22 Effekte stehen zur Wahl.
 
 <p align="center"><img src="bilder/licht.svg" width="100%" alt="Animation: Eine Farbwelle läuft durch Lüfter, RAM und Tastatur"></p>
 
-## 🎨 Zehn Skins, oder dein eigener
+### Sieht aus, wie du willst
 
-Samt, Stahl, Synthwave, Nordlicht und mehr. Oder du lädst ein eigenes Bild: Frostwave passt Ausschnitt und Farben an und hält die Schrift lesbar.
+Wähle einen von zehn Skins oder lade ein eigenes Bild. Frostwave schneidet es zu, sucht passende Farben aus und hält die Schrift lesbar.
 
 <p align="center"><img src="bilder/skins-de.webp" width="100%" alt="Animation: Frostwave wechselt durch seine zehn Skins"></p>
 
-## 📊 Gemessen, nicht versprochen
+### Und außerdem
 
-| | Auf dem Entwicklungsrechner |
-|---|---|
-| Installer und Programm zusammen | **1,6 MB** |
-| Fenster öffnen | **rund 0,1 s** |
-| Arbeitsspeicher bei offenem Fenster | **rund 30 MB** |
-| Prozessor bei Farbwelle auf allen Geräten | **unter 2 %** der Gesamtleistung (8 Threads) |
+- **Drosselschutz:** Bei 90 °C läuft alles auf Maximum und geht danach langsam zurück, damit die Lüfter nicht ständig hoch- und runterdrehen.
+- **Pumpenschutz:** volle Kühlung und eine Warnung, wenn die Pumpe stehen bleibt.
+- **Profile und Kurven:** Automatik, Leise, Leistung und Manuell, dazu Kühlkurven zum Ziehen.
+- **Dunkel, wenn du weg bist:** Das Licht geht aus, wenn der PC gesperrt ist, der Bildschirm aus ist oder nach Zeitplan.
+- **Deutsch und Englisch:** richtet sich nach Windows oder nach deiner Wahl.
 
-## 🔧 Hardware
-
-Das Setup sucht nach Mainboard, Lüftersteuerungen, RAM, Tastatur und Maus. Danach schaltest du ein, was Frostwave steuern soll. Ändern kannst du das später auf der Seite System.
-
-### An einem echten PC getestet
-
-| Gerät | Das steuert Frostwave |
-|---|---|
-| **ASUS ROG Crosshair VIII Dark Hero** | Pumpe, Temperatur, Aura-Licht, zwei RGB- und zwei ARGB-Anschlüsse |
-| **Lian-Li-Funklüfter der CL-Reihe** | Drehzahl und Licht über den Funkcontroller |
-| **G.Skill-RGB-Arbeitsspeicher** | Licht |
-| **ASUS ROG Azoth** | Licht (Tastenanordnung ISO) |
-
-### Nach öffentlicher Dokumentation gebaut, noch nicht getestet
-
-| Gerät | Das steuert Frostwave | Von Anfang an an |
-|---|---|---|
-| **Tastaturen, Mäuse und mehr mit HID LampArray** (dynamische Beleuchtung in Windows), jede Marke | Licht | Ja |
-| **Hunderte RGB-Geräte über [OpenRGB](https://openrgb.org)**, zum Beispiel von Corsair, Razer, Logitech, MSI, Gigabyte, ASRock | Licht, synchron | Ja, solange OpenRGB mit eingeschaltetem SDK-Server läuft |
-| **Corsair Commander Pro**, Obsidian 1000D | Lüfter | Nein |
-| **NZXT Smart Device V2, RGB & Fan Controller** | Lüfter | Nein |
-| **NZXT Kraken X, Z, 2023, Elite** | Pumpe, Lüfter | Nein |
-| **Rund 170 ASUS-Mainboards** (300er, 400er und 500er Reihe) | Nur Prozessortemperatur, falls derselbe Lüfterchip verbaut ist | Ja |
-
-### Das geht nicht
-
-- Lüfter steuern, die an einem anderen Mainboard als dem Crosshair VIII Dark Hero stecken. Der Lüfterchip ist bei jedem Modell anders belegt, und ein falscher Wert könnte eine Pumpe anhalten.
-- Die Prozessortemperatur auf Mainboards anderer Marken lesen. Kühlkurven und Drosselschutz tun dort nichts.
-- Geräte steuern, die nur erkannt werden. Im Setup stehen sie ohne Schalter.
-
-Macht ein Gerät Probleme, schalte es auf der Seite System ab und [melde es](https://github.com/t0m5d1n3r/frostwave/issues). Steuert Windows dieselben Lichter, schalte in den Windows-Einstellungen die dynamische Beleuchtung für das Gerät aus.
-
-## 📦 Installieren
-
-<img align="right" src="bilder/installer-de.jpg" width="340" alt="Installer von Frostwave">
+## Schnellstart
 
 1. [**Frostwave-Setup.exe**](https://github.com/t0m5d1n3r/frostwave/releases/latest/download/Frostwave-Setup.exe) herunterladen und starten.
-2. Erkannte Geräte prüfen, Autostart und Verknüpfungen auswählen, dann auf **Installieren** klicken.
-3. L-Connect, AI Suite und Armoury Crate beenden oder deinstallieren. Sonst steuern zwei Programme dieselben Geräte.
-
-Frostwave spricht Deutsch und Englisch. Es richtet sich nach Windows; umschalten kannst du im Installer oder auf der Seite System.
-
-Entfernen geht über Einstellungen → Apps → Frostwave. Deine Einstellungen kannst du behalten.
-
-<br clear="right">
+2. Erkannte Geräte prüfen, dann auf **Weiter** und **Installieren** klicken.
+3. Andere Steuerprogramme wie L-Connect, AI Suite, Armoury Crate, iCUE oder NZXT CAM beenden oder deinstallieren. Zwei Programme am selben Gerät kommen sich in die Quere.
 
 > [!NOTE]
-> Die Datei ist nicht signiert, deshalb kann Windows beim ersten Mal warnen. Administratorrechte sind nötig, um Lüfterchip und BIOS-Schnittstelle zu erreichen.
+> Die Datei ist nicht signiert, deshalb kann Windows beim ersten Mal warnen. Die SHA-256-Prüfsumme steht bei der [Veröffentlichung](https://github.com/t0m5d1n3r/frostwave/releases/latest). Administratorrechte sind nötig, um Lüfterchip und BIOS-Schnittstelle zu erreichen.
+
+## Kompatibilität
+
+✅ an einem echten PC getestet &nbsp;·&nbsp; 🧪 nach öffentlicher Dokumentation gebaut, noch nicht getestet
+
+| | Gerät | Lüfter und Pumpe | Licht | Von Anfang an an |
+|:-:|---|---|---|:-:|
+| ✅ | ASUS ROG Crosshair VIII Dark Hero | Pumpe, Temperatur | Mainboard, 2 RGB- und 2 ARGB-Anschlüsse | Ja |
+| ✅ | Lian-Li-Funklüfter der CL-Reihe | Lüfter | Ja | Ja |
+| ✅ | G.Skill-RGB-RAM auf diesem Mainboard | – | Ja | Ja |
+| ✅ | ASUS ROG Azoth, Tastenanordnung ISO | – | Ja | Ja |
+| 🧪 | Jede Marke mit [HID LampArray](https://learn.microsoft.com/windows-hardware/design/component-guidelines/dynamic-lighting-devices) (dynamische Beleuchtung in Windows) | – | Ja | Ja |
+| 🧪 | [Von OpenRGB unterstützte Geräte](https://openrgb.org/devices.html), etwa viele von Corsair, Razer, Logitech, MSI und Gigabyte | – | Solange OpenRGB mit eingeschaltetem SDK-Server läuft | Ja |
+| 🧪 | Corsair Commander Pro, Obsidian 1000D | Lüfter | – | Nein |
+| 🧪 | NZXT Smart Device V2, RGB & Fan Controller | Lüfter | – | Nein |
+| 🧪 | NZXT Kraken X, Z, 2023 und Elite | Pumpe, außer beim Kraken X auch Lüfter | – | Nein |
+| 🧪 | Rund 170 ASUS-Mainboards, 300er bis 500er Reihe | Nur Temperatur, falls derselbe Lüfterchip verbaut ist | – | Ja |
+
+**Bekannte Grenzen**
+
+- Lüfter an anderen Mainboards lassen sich nicht steuern. Der Lüfterchip ist bei jedem Modell anders belegt, und ein falscher Wert könnte eine Pumpe anhalten.
+- Ohne Prozessortemperatur tun Kühlkurven und Drosselschutz nichts. Das betrifft alle Mainboards, die oben nicht genannt sind.
+- Geräte ohne Schalter werden nur erkannt, nicht gesteuert.
+
+## Absichtlich klein
+
+| Gemessen auf dem Entwicklungs-PC | |
+|---|---|
+| Installer und Programm in einer Datei | **1,6 MB** |
+| Fenster öffnen | **etwa 0,1 s** |
+| Arbeitsspeicher mit offenem Fenster | **etwa 40 MB** |
+| Prozessor bei einer Welle auf allen Geräten während eines Spiels | **etwa 1 %** der Gesamtleistung (8 Threads) |
+
+## Fragen und Antworten
 
 <details>
-<summary><b>Tastenkürzel</b></summary>
+<summary><b>Ist das sicher für meine Hardware?</b></summary>
+<br>
+
+Frostwave schreibt nur an Geräte, die es kennt. Ungetestete Kühlung bleibt aus, bis du sie einschaltest. Beim Beenden gelten wieder die normalen Werte. Trotzdem gilt: **Nutzung auf eigene Gefahr.** Behalte nach dem ersten Start die Temperaturen im Blick.
+
+</details>
+
+<details>
+<summary><b>Mein Gerät steht in der Liste, hat aber keinen Schalter. Warum?</b></summary>
+<br>
+
+Frostwave erkennt es, kann es aber nicht steuern. Ist es ein RGB-Gerät, installiere [OpenRGB](https://openrgb.org), starte dort den SDK-Server und klicke auf der Seite System auf **Neu suchen**.
+
+</details>
+
+<details>
+<summary><b>Das Licht flackert oder ändert sich von selbst</b></summary>
+<br>
+
+Wahrscheinlich steuert noch ein anderes Programm mit. Beende die Software des Herstellers und schalte in den Windows-Einstellungen unter Personalisierung → Dynamische Beleuchtung das Gerät aus.
+
+</details>
+
+<details>
+<summary><b>Welche Tastenkürzel gibt es?</b></summary>
 <br>
 
 | Tasten | Wirkung |
 |---|---|
-| `Strg` + `Alt` + `F5` … `F8` | Profil: Automatik, Leise, Leistung, Manuell |
-| `Strg` + `Alt` + `F9` | Licht an oder aus |
+| <kbd>Strg</kbd> + <kbd>Alt</kbd> + <kbd>F5</kbd> … <kbd>F8</kbd> | Profil: Automatik, Leise, Leistung, Manuell |
+| <kbd>Strg</kbd> + <kbd>Alt</kbd> + <kbd>F9</kbd> | Licht an oder aus |
 
 </details>
 
 <details>
-<summary><b>Wie sicher ist das?</b></summary>
+<summary><b>Wie aktualisiere oder entferne ich es?</b></summary>
 <br>
 
-Bleibt die Pumpe stehen, greift der Pumpenschutz. Beim Beenden stellt Frostwave die normalen Werte der Geräte wieder her. Trotzdem gilt: **Benutzung auf eigene Gefahr.** Behalte nach dem ersten Start die Temperaturen im Blick.
+Zum Aktualisieren das neue Setup starten, deine Einstellungen bleiben. Entfernen geht über Windows-Einstellungen → Apps → Frostwave. Deine Einstellungen kannst du behalten.
 
 </details>
 
-## 🦀 Selbst bauen
+## Mitmachen
+
+Am meisten hilfst du, wenn du Frostwave mit Hardware ausprobierst, die mit 🧪 markiert ist, und [**einen Gerätebericht schickst**](https://github.com/t0m5d1n3r/frostwave/issues/new/choose). „Funktioniert“ ist genauso wertvoll wie eine Fehlermeldung. Hinweise zum Code stehen in [CONTRIBUTING.md](CONTRIBUTING.md) (Englisch).
+
+<details>
+<summary><b>Selbst bauen</b></summary>
+<br>
 
 ```sh
 git clone https://github.com/t0m5d1n3r/frostwave
@@ -154,14 +160,17 @@ cd frostwave
 cargo build --release
 ```
 
-Gebaut wird für `x86_64-pc-windows-gnu`; dafür muss `dlltool.exe` im Suchpfad liegen. Der Installer ist dasselbe Programm: Kopiere `Frostwave.exe` und nenne die Kopie `Frostwave-Setup.exe`. `cargo test` läuft ohne echte Geräte.
+Das Projekt nutzt das Ziel `x86_64-pc-windows-gnu`, dafür muss `dlltool.exe` im Pfad liegen. Der Installer ist dasselbe Programm: `Frostwave.exe` kopieren und die Kopie `Frostwave-Setup.exe` nennen. `cargo test` läuft ohne echte Geräte.
 
-## 💙 Quellen
+</details>
 
-- [OpenRGB](https://openrgb.org): LED-Nummern der ROG Azoth (GPL-2.0-or-later).
-- [Linux-Kernel](https://kernel.org), Treiber corsair-cpro, nzxt-smart2, nzxt-kraken3 und nct6775: Befehle für Lüftersteuerungen und Liste der ASUS-Mainboards (GPL-2.0-or-later).
-- [ArduinoHidForWindows](https://github.com/microsoft/ArduinoHidForWindows): Aufbau der Berichte von HID LampArray (MIT).
-- [tinyuz](https://github.com/sisong/tinyuz): Format der Lüfteranimationen. Der Encoder hier ist eine eigene Umsetzung.
-- Das Funkprotokoll der Lüfter wurde durch Untersuchen der Herstellersoftware ermittelt, damit die Lüfter auch ohne sie laufen. Code oder Dateien der Hersteller sind nicht enthalten.
+## Quellen
 
-Frostwave steht unter der [GPL-2.0-or-later](LICENSE). Es ist ein privates Projekt ohne Verbindung zu ASUS, Lian Li, G.Skill oder anderen hier genannten Herstellern. Alle Marken gehören ihren Inhabern.
+- [OpenRGB](https://openrgb.org): LED-Nummern der ROG Azoth, SDK-Protokoll
+- [Linux-Kernel](https://kernel.org): Befehle aus corsair-cpro, nzxt-smart2, nzxt-kraken3 und nct6775
+- [ArduinoHidForWindows](https://github.com/microsoft/ArduinoHidForWindows): Aufbau der Berichte von HID LampArray
+- [tinyuz](https://github.com/sisong/tinyuz): Format der Lüfteranimationen; der Encoder hier ist eine eigene Umsetzung
+
+Das Funkprotokoll der Lüfter wurde durch Untersuchen der Herstellersoftware ermittelt. Code oder Dateien der Hersteller sind nicht enthalten.
+
+Lizenz: [GPL-2.0-or-later](LICENSE). Privates Projekt ohne Verbindung zu den genannten Herstellern. Alle Marken gehören ihren Inhabern.

@@ -1,0 +1,43 @@
+name: Device report / Gerätebericht
+description: Tell us what works and what does not on your hardware. English or German.
+title: "[Device] "
+labels: ["hardware"]
+body:
+  - type: input
+    id: device
+    attributes:
+      label: Device / Gerät
+      placeholder: NZXT Kraken X63
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result / Ergebnis
+      options:
+        - Works / Funktioniert
+        - Works partly / Funktioniert teilweise
+        - Does not work / Funktioniert nicht
+        - Not detected / Wird nicht erkannt
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What did you see? / Was ist passiert?
+      description: For fans and pumps, please add the speed you set and the speed shown.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Frostwave version / Version
+      placeholder: 1.2.0
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log / Protokoll
+      description: "Optional. System page → Open log. The log can contain names of games you played, so remove what you do not want to share. / Freiwillig. Das Protokoll kann Namen gespielter Spiele enthalten."
+      render: text
