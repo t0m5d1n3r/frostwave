@@ -2,7 +2,7 @@
 //! RAM und Tastatur; jedes Gerät wird nur von genau einem davon angesprochen.
 
 use crate::sprache::{self, tf, tx};
-use crate::{drossel::Drosselschutz, effekte::{self, Animation}, konfig::*, luefter::*, ram::{self, RamLicht}, spiele::Spielerkennung, system::*, usblicht::{Aura, Tastatur, SPALTEN}};
+use crate::{drossel::Drosselschutz, effekte::{self, Animation}, geraete::{self, Geraet, Weg}, konfig::*, lamparray::{self, LampArray}, luefter::*, openrgb::{OpenRgb, Regler, PORT}, ram::{self, RamLicht}, spiele::Spielerkennung, steuerungen::Steuerung, system::*, usblicht::{Aura, Tastatur, SPALTEN}};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     fs,
@@ -18,7 +18,25 @@ pub struct Stand {
     pub k: Konfig,
     w: Konfig,
     nr: u64,
+    pub geraete: Arc<Vec<Geraet>>,
 }
+
+impl Stand {
+    /// Soll Frostwave dieses Gerät bedienen?
+    fn aktiv(&self, id: &str) -> bool {
+        match self.geraete.iter().find(|g| g.id == id) {
+            Some(g) => g.gewaehlt(&self.k.geraete),
+            // Ein ausdrücklich gewähltes Gerät darf fehlen; dann erklärt ein Hinweis, warum nichts passiert
+            None => [geraete::AURA, geraete::LIANLI, geraete::AZOTH].contains(&id) && self.k.geraete.get(id) == Some(&true),
+        }
+    }
+    fn aktive(&self, weg: Weg) -> Vec<String> {
+        self.geraete.iter().filter(|g| g.weg == weg && g.gewaehlt(&self.k.geraete)).map(|g| g.id.clone()).collect()
+    }
+}
+
+/// Ein Gerät kam dazu oder verschwand
+static GERAETE_NEU: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Default)]
 pub struct Status {
@@ -35,6 +53,7 @@ pub struct Status {
     pub drossel: f64,
     pub drossel_rest: f64,
     pub dunkel: bool,
+    pub geraete: Vec<Geraet>,
 }
 
 /// Messwerte alle 5 Sekunden: CPU-Temperatur, Lüfter- und Pumpendrehzahl.
@@ -44,9 +63,14 @@ const VERLAUF_LAENGE: usize = 720;
 const LCONNECT: u32 = 1;
 const ASUS_LUEFTER: u32 = 2;
 const ASUS_LICHT: u32 = 4;
+const KUEHLUNG: u32 = 8;
+/// Kein Konflikt, sondern ein Weg zu weiteren Geräten
+const OPENRGB: u32 = 16;
 
 pub struct Kern {
     ordner: PathBuf,
+    /// Selbst gefundene Geräte und die Regler von OpenRGB
+    gefunden: Mutex<(Vec<Geraet>, Vec<Regler>)>,
     stand: Mutex<Arc<Stand>>,
     nr: AtomicU64,
     status: Mutex<Status>,
@@ -104,6 +128,11 @@ struct Regelung {
     k: Arc<Kern>,
     lian: Option<LianLi>,
     pumpe: Option<Pumpe>,
+    /// Temperatur auf anderen Mainboards; innen None, wenn es dort nicht geht
+    fuehler: Option<Option<Fuehler>>,
+    steuerungen: Vec<Steuerung>,
+    /// Drehzahl der Pumpe an einer solchen Steuerung
+    fremde_pumpe: Option<i32>,
     animationen: HashMap<String, (Licht, usize, Animation, [u8; 4])>,
     /// Zuletzt in den Lüftern abgelegte Werte
     gespeichert: Option<String>,
@@ -132,7 +161,8 @@ impl Kern {
         let k = geladen.clone().unwrap_or_default();
         sprache::setzen(k.sprache);
         let kern = Arc::new(Kern {
-            stand: Mutex::new(Arc::new(Stand { w: k.wirksam(!k.licht_an), k, nr: 0 })),
+            stand: Mutex::new(Arc::new(Stand { w: k.wirksam(!k.licht_an), k, nr: 0, geraete: Default::default() })),
+            gefunden: Default::default(),
             ordner,
             nr: AtomicU64::new(0),
             status: Default::default(),
@@ -201,19 +231,56 @@ impl Kern {
             || k.im_zeitplan(zeit[3] as i32 * 60 + zeit[4] as i32);
         self.dunkel.store(dunkel, Relaxed);
         let w = k.wirksam(dunkel);
-        if w == stand.w && k == stand.k {
+        let geraete = {
+            let g = self.gefunden.lock().unwrap();
+            geraete::vereinen(&g.0, &g.1)
+        };
+        let geraete = if geraete == *stand.geraete { stand.geraete.clone() } else { Arc::new(geraete) };
+        if w == stand.w && k == stand.k && geraete == stand.geraete {
             return;
         }
         // Die Lichtthreads richten nur dann neu ein, wenn sich an der Beleuchtung etwas geändert hat
-        let licht = |k: &Konfig| (k.synchron, k.versatz_ms, k.mainboard.clone(), k.rgb.clone(), k.argb.clone(), k.ram.clone(), k.tastatur.clone());
-        let nr = stand.nr + (licht(&w) != licht(&stand.w)) as u64;
-        *stand = Arc::new(Stand { k, w, nr });
+        let licht = |k: &Konfig| (k.synchron, k.versatz_ms, k.mainboard.clone(), k.rgb.clone(), k.argb.clone(), k.ram.clone(), k.tastatur.clone(), k.weitere.clone(), k.geraete.clone());
+        let nr = stand.nr + (licht(&w) != licht(&stand.w) || geraete != stand.geraete) as u64;
+        *stand = Arc::new(Stand { k, w, nr, geraete });
         self.nr.store(nr, Relaxed);
     }
 
     /// Bildschirm, Sperre oder Energiezustand haben sich geändert.
     pub fn lage_geaendert(&self) {
         self.wecken.setzen();
+    }
+
+    /// Sieht nach, welche Geräte angeschlossen sind.
+    fn umsehen(&self) {
+        let neu = geraete::suchen();
+        let mut g = self.gefunden.lock().unwrap();
+        if g.0 != neu {
+            self.log(&geraete::liste(&neu));
+            g.0 = neu;
+        }
+        drop(g);
+        self.anwenden(None);
+    }
+
+    fn openrgb_melden(&self, regler: Vec<Regler>) {
+        let mut g = self.gefunden.lock().unwrap();
+        if g.1 != regler {
+            self.log(&tf!("OpenRGB: {} Geräte", "OpenRGB: {} devices", regler.len()));
+            g.1 = regler;
+            drop(g);
+            self.anwenden(None);
+        }
+    }
+
+    pub fn neu_suchen(&self) {
+        GERAETE_NEU.store(true, Relaxed);
+        self.wecken.setzen();
+    }
+
+    /// Das Gerät ist abgewählt oder fehlt, also gibt es dazu nichts mehr zu melden.
+    fn hinweis_weg(&self, wer: &str) {
+        self.status.lock().unwrap().hinweise.remove(wer);
     }
 
     /// Nach dem Energiesparmodus sind Geräte neu verbunden und der Chip evtl. zurückgesetzt.
@@ -226,11 +293,12 @@ impl Kern {
         self.log(&tf!("Gestartet (Version {})", "Started (version {})", env!("CARGO_PKG_VERSION")));
         self.herstellerprogramme_suchen();
         self.anwenden(None);
+        geraetewechsel_melden(|| GERAETE_NEU.store(true, Relaxed));
         let faden = |name: &str, f: fn(Arc<Kern>)| {
             let k = self.clone();
             thread::Builder::new().name(name.into()).stack_size(256 * 1024).spawn(move || f(k)).expect("Thread")
         };
-        vec![faden("Regelung", regelung), faden("Mainboard", board_schleife), faden("RAM", ram_schleife), faden("Tastatur", tastatur_schleife)]
+        vec![faden("Regelung", regelung), faden("Mainboard", board_schleife), faden("RAM", ram_schleife), faden("Tastatur", tastatur_schleife), faden("RGB-Geräte", lampen_schleife), faden("OpenRGB", openrgb_schleife)]
     }
 
     /// Beendet die Überwachung; danach gelten wieder die normalen Werte.
@@ -247,6 +315,8 @@ impl Kern {
                 "L-Connect-Service.exe" => LCONNECT,
                 "AsusFanControlService.exe" | "AISuite3.exe" | "DipAwayMode.exe" => ASUS_LUEFTER,
                 "LightingService.exe" => ASUS_LICHT,
+                "NZXT CAM.exe" | "iCUE.exe" => KUEHLUNG,
+                "OpenRGB.exe" => OPENRGB,
                 _ => 0,
             }
         });
@@ -260,7 +330,12 @@ impl Kern {
             return false;
         }
         let ergebnis = if self.herstellerprogramme.load(Relaxed) & konflikt != 0 {
-            Err(tf!("wartet, solange {} läuft", "waiting while {} is running", ["L-Connect", tx("die ASUS-Lüftersteuerung", "the ASUS fan control"), "", tx("der ASUS-Lichtdienst", "the ASUS lighting service")][konflikt as usize - 1]))
+            Err(tf!("wartet, solange {} läuft", "waiting while {} is running", match konflikt {
+                LCONNECT => "L-Connect",
+                ASUS_LUEFTER => tx("die ASUS-Lüftersteuerung", "the ASUS fan control"),
+                KUEHLUNG => "NZXT CAM / iCUE",
+                _ => tx("der ASUS-Lichtdienst", "the ASUS lighting service"),
+            }))
         } else {
             aufgabe()
         };
@@ -353,20 +428,21 @@ impl Kern {
 
 fn regelung(k: Arc<Kern>) {
     let mut r = Regelung {
-        lian: None, pumpe: None, animationen: HashMap::new(), gespeichert: None, erkennung: Default::default(), spiel: None,
+        lian: None, pumpe: None, fuehler: None, steuerungen: vec![], fremde_pumpe: None, animationen: HashMap::new(), gespeichert: None, erkennung: Default::default(), spiel: None,
         spiel_gesehen: Instant::now(), geprueft: None, cpu: None, pumpe_upm: None, pumpe_gesetzt: 0, temperatur: None,
         kurve_luefter: 0, kurve_pumpe: 0, drossel: Default::default(), gemessen: None, steht: 0, schutz: false, pumpe_mindest: MIN_PUMPE, mindest_fuer: (0, 0), k: k.clone(),
     };
-    let (mut vl, mut vp) = (Versuch::default(), Versuch::default());
+    let mut v: [Versuch; 3] = Default::default();
     let mut neustarts = 0;
     let mut runde = 0u32;
+    GERAETE_NEU.store(true, Relaxed);
     loop {
         if neustarts != k.neustarts.load(Relaxed) {
             neustarts = k.neustarts.load(Relaxed);
-            (r.lian, r.pumpe, vl, vp) = (None, None, Versuch::default(), Versuch::default());
+            (r.lian, r.pumpe, r.fuehler, r.steuerungen, v) = (None, None, None, vec![], Default::default());
         }
-        k.anwenden(None);
-        r.durchlauf(&mut vl, &mut vp);
+        if GERAETE_NEU.swap(false, Relaxed) { k.umsehen() } else { k.anwenden(None) }
+        r.durchlauf(&mut v);
         if runde % 5 == 0 {
             let s = k.status.lock().unwrap();
             let alle: Vec<i32> = s.gruppen.iter().flat_map(|g| g.2.iter().copied()).collect();
@@ -386,14 +462,16 @@ fn regelung(k: Arc<Kern>) {
 
     // Ohne das Programm sollen die normalen Werte gelten
     (r.spiel, r.schutz, r.temperatur) = (None, false, None);
-    let mut normal = k.stand().k.clone();
+    let stand = k.stand();
+    r.steuerungen.iter_mut().for_each(verlassen);
+    let mut normal = stand.k.clone();
     (normal.profil, normal.schutz_aktiv, normal.drosselschutz) = (Profil::Manuell, false, false);
     // Ohne das Programm bemerkt niemand eine stehende Pumpe
     normal.pumpe_prozent = normal.pumpe_prozent.max(20);
     for i in 0..5 {
         // Funk kann einzelne Pakete verlieren
-        let fertig = r.luefter(&normal).unwrap_or(true);
-        if i == 0 {
+        let fertig = !stand.aktiv(geraete::LIANLI) || r.luefter(&normal).unwrap_or(true);
+        if i == 0 && stand.aktiv(geraete::PUMPE) {
             let _ = r.pumpe_setzen(&normal);
         }
         if fertig {
@@ -403,20 +481,58 @@ fn regelung(k: Arc<Kern>) {
     }
 }
 
+/// Werte für die Zeit ohne Frostwave: Dann regelt niemand nach, also lieber etwas mehr Kühlung.
+fn verlassen(s: &mut Steuerung) {
+    let kanaele: Vec<(String, i32)> = s.kanaele().map(|c| (c.id.clone(), c.prozent.max(if c.pumpe { 70 } else { 50 }))).collect();
+    for (id, prozent) in kanaele {
+        let _ = s.setzen(&id, prozent);
+    }
+}
+
 impl Regelung {
-    fn durchlauf(&mut self, vl: &mut Versuch, vp: &mut Versuch) {
+    fn durchlauf(&mut self, [vl, vp, vs]: &mut [Versuch; 3]) {
         let kern = self.k.clone();
-        let k = &kern.stand().k;
+        let stand = kern.stand();
+        let k = &stand.k;
         self.spiel_pruefen(k);
-        if !kern.versuchen("Pumpe", ASUS_LUEFTER, vp, || self.pumpe_setzen(k)) {
-            (self.pumpe, self.pumpe_upm, self.cpu) = (None, None, None);
+        if stand.aktiv(geraete::PUMPE) {
+            if !kern.versuchen("Pumpe", ASUS_LUEFTER, vp, || self.pumpe_setzen(k)) {
+                (self.pumpe, self.pumpe_upm, self.cpu) = (None, None, None);
+            }
+        } else {
+            kern.hinweis_weg("Pumpe");
+            if let Some(p) = self.pumpe.take() {
+                let _ = p.setzen(k.pumpe_prozent.max(20));
+            }
+            (self.cpu, self.pumpe_upm) = (self.temperatur_messen(&stand), self.fremde_pumpe);
+            self.waerme(k);
+            self.pumpe_gesetzt = if self.fremde_pumpe.is_some() { self.pumpenziel(k) } else { 0 };
         }
-        if !kern.versuchen("Lüfter", LCONNECT, vl, || self.luefter(k).map(|_| ())) {
+        if !stand.aktiv(geraete::LIANLI) {
             self.lian = None;
+            kern.hinweis_weg("Lüfter");
+        } else if !kern.versuchen("Lüfter", LCONNECT, vl, || self.luefter(k).map(|_| ())) {
+            self.lian = None;
+        }
+        let gewaehlt = stand.aktive(Weg::Steuerung);
+        self.steuerungen.retain_mut(|s| {
+            let bleibt = gewaehlt.iter().any(|id| id == s.kennung());
+            if !bleibt {
+                verlassen(s);
+            }
+            bleibt
+        });
+        if gewaehlt.is_empty() {
+            self.fremde_pumpe = None;
+            kern.hinweis_weg("Lüftersteuerung");
+        } else if !kern.versuchen("Lüftersteuerung", KUEHLUNG, vs, || self.steuerungen_bedienen(k, &gewaehlt)) {
+            (self.steuerungen, self.fremde_pumpe) = (vec![], None);
         }
         let mut s = kern.status.lock().unwrap();
         s.spiel = self.spiel.clone();
         s.gruppen = self.lian.iter().flat_map(|l| l.gruppen().map(|(n, g)| (n.clone(), g.anzahl, g.upm.clone()))).collect();
+        s.gruppen.extend(self.steuerungen.iter().flat_map(|x| x.kanaele().filter(|c| !c.pumpe).map(|c| (c.id.clone(), 1, c.upm.into_iter().collect()))));
+        s.geraete = stand.geraete.to_vec();
         (s.pumpe_upm, s.cpu, s.pumpe_soll, s.schutz) = (self.pumpe_upm, self.cpu, self.pumpe_gesetzt, self.schutz);
         s.dunkel = kern.dunkel.load(Relaxed);
         let ziel = soll(k, self.spiel.as_deref());
@@ -452,6 +568,55 @@ impl Regelung {
         let cpu = p.cpu()?;
         self.cpu = (1..=120).contains(&cpu).then_some(cpu);
         self.pumpe_upm = Some(p.upm()?);
+        self.waerme(k);
+        let ziel = self.pumpenziel(k);
+        if self.pumpe.as_ref().unwrap().setzen(ziel)? {
+            self.k.log(&tf!("Pumpe: {ziel} % gesetzt", "Pump: set to {ziel} %"));
+        }
+        self.pumpe_gesetzt = ziel;
+        Ok(())
+    }
+
+    /// Auf anderen Mainboards; klappt es nicht, bleibt die Temperatur einfach leer.
+    fn temperatur_messen(&mut self, stand: &Stand) -> Option<i32> {
+        if !stand.geraete.iter().any(|g| g.weg == Weg::Messen || g.id == geraete::PUMPE) || self.k.herstellerprogramme.load(Relaxed) & ASUS_LUEFTER != 0 {
+            return None;
+        }
+        let f = self.fuehler.get_or_insert_with(|| Fuehler::neu().ok()).as_ref()?;
+        f.cpu().ok().filter(|t| (1..=120).contains(t))
+    }
+
+    fn steuerungen_bedienen(&mut self, k: &Konfig, gewaehlt: &[String]) -> Ergebnis<()> {
+        for id in gewaehlt {
+            if !self.steuerungen.iter().any(|s| s.kennung() == id) {
+                let Some(a) = hid_suchen(id, |a| a.aus > 0) else { continue };
+                let s = Steuerung::neu(&a)?;
+                self.k.log(&tf!("Lüftersteuerung: {}", "Fan controller: {}", s.kanaele().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")));
+                self.steuerungen.push(s);
+            }
+        }
+        let (ziel, pumpe) = (soll(k, self.spiel.as_deref()), self.pumpenziel(k));
+        let mut steuerungen = std::mem::take(&mut self.steuerungen);
+        self.fremde_pumpe = None;
+        let mut alles = Ok(());
+        for s in &mut steuerungen {
+            alles = alles.and(s.abfragen());
+            let kanaele: Vec<(String, bool, Option<i32>)> = s.kanaele().map(|c| (c.id.clone(), c.pumpe, c.upm)).collect();
+            for (id, ist_pumpe, upm) in kanaele {
+                // Diese Steuerungen kennen nur Prozent; die Drehzahl bezieht sich auf die Höchstdrehzahl der Lian-Li-Lüfter
+                let prozent = if ist_pumpe { pumpe } else { self.luefterziel(if ziel.normal { k.gruppe(&id).upm } else { ziel.upm }) * 100 / MAX_UPM };
+                alles = alles.and(s.setzen(&id, prozent));
+                if ist_pumpe && self.fremde_pumpe.is_none() {
+                    self.fremde_pumpe = upm;
+                }
+            }
+        }
+        self.steuerungen = steuerungen;
+        alles
+    }
+
+    /// Schutzfunktionen und Kühlkurven nach der aktuellen Temperatur.
+    fn waerme(&mut self, k: &Konfig) {
         self.schutz_pruefen(k);
 
         // Kurz anhaltende Spitzen der Temperatur sollen die Drehzahl nicht hochziehen; herunter geht es noch viel
@@ -468,12 +633,10 @@ impl Regelung {
             }
             _ => (self.kurve_luefter, self.kurve_pumpe) = (0, 0),
         }
-        let ziel = if self.schutz { 100 } else { self.drossel.anheben(soll(k, self.spiel.as_deref()).pumpe.max(self.kurve_pumpe), 100) }.clamp(self.pumpe_mindest, 100);
-        if self.pumpe.as_ref().unwrap().setzen(ziel)? {
-            self.k.log(&tf!("Pumpe: {ziel} % gesetzt", "Pump: set to {ziel} %"));
-        }
-        self.pumpe_gesetzt = ziel;
-        Ok(())
+    }
+
+    fn pumpenziel(&self, k: &Konfig) -> i32 {
+        if self.schutz { 100 } else { self.drossel.anheben(soll(k, self.spiel.as_deref()).pumpe.max(self.kurve_pumpe), 100) }.clamp(self.pumpe_mindest, 100)
     }
 
     /// Drosselschutz und Schutz bei stehender Pumpe.
@@ -563,9 +726,16 @@ impl Regelung {
 // ---- Beleuchtung ----
 
 fn board_schleife(k: Arc<Kern>) {
-    let (mut v, mut aura, mut gemeldet) = (Versuch::default(), None, false);
+    let (mut v, mut aura, mut gemeldet) = (Versuch::default(), None::<Aura>, false);
     while !k.ende.warten(0) {
         let s = k.stand();
+        if !s.aktiv(geraete::AURA) {
+            if let Some(mut a) = aura.take() {
+                let _ = a.eigenbetrieb(&s.w, false);
+            }
+            k.pausieren("Mainboard-LEDs", &s);
+            continue;
+        }
         let ok = k.versuchen("Mainboard-LEDs", ASUS_LICHT, &mut v, || {
             if aura.is_none() {
                 aura = Some(Aura::neu()?);
@@ -607,11 +777,18 @@ fn board_abspielen(k: &Kern, s: &Stand, a: &mut Aura) -> Ergebnis<()> {
 fn ram_schleife(k: Arc<Kern>) {
     // Armoury Crate zeigt am RAM rund 15 Bilder je Sekunde; jedes weitere kostet Rechenzeit
     const BILD_MS: f64 = 66.0;
-    let (mut v, mut ram, mut neustart) = (Versuch::default(), None, 0);
+    let (mut v, mut ram, mut neustart) = (Versuch::default(), None::<RamLicht>, 0);
     while !k.ende.warten(0) {
         let s = k.stand();
         if neustart != k.neustarts.load(Relaxed) {
             (neustart, ram) = (k.neustarts.load(Relaxed), None);
+        }
+        if !s.aktiv(geraete::RAM) {
+            if let Some(mut r) = ram.take() {
+                let _ = r.setzen(&s.w.ram);
+            }
+            k.pausieren("RAM-LEDs", &s);
+            continue;
         }
         let ok = k.versuchen("RAM-LEDs", ASUS_LICHT, &mut v, || {
             if ram.is_none() {
@@ -640,19 +817,40 @@ fn ram_schleife(k: Arc<Kern>) {
 }
 
 fn tastatur_schleife(k: Arc<Kern>) {
-    let (mut v, mut tastatur, mut neustart) = (Versuch::default(), None, 0);
+    let (mut v, mut tastatur, mut neustart) = (Versuch::default(), None::<Tastatur>, 0);
     while !k.ende.warten(0) {
         let s = k.stand();
         if neustart != k.neustarts.load(Relaxed) {
             (neustart, tastatur) = (k.neustarts.load(Relaxed), None);
         }
+        if !s.aktiv(geraete::AZOTH) {
+            if let Some(mut t) = tastatur.take() {
+                let _ = t.setzen(&s.w.tastatur, false);
+            }
+            k.pausieren("Tastatur", &s);
+            continue;
+        }
         let ok = k.versuchen("Tastatur", ASUS_LICHT, &mut v, || {
-            if tastatur.is_none() {
+            let frisch = tastatur.is_none();
+            if frisch {
                 tastatur = Some(Tastatur::neu()?);
             }
             let t: &mut Tastatur = tastatur.as_mut().unwrap();
             // Auch im Synchronmodus einmal den ähnlichsten eigenen Effekt ablegen, für die Zeit ohne Programm
-            k.einmalig("tastatur", &s.w.tastatur, |neu| if neu || !s.w.synchron { t.setzen(&s.w.tastatur, neu) } else { Ok(()) })?;
+            // Nach dem Verbinden gleich mit Antwort senden: Eine schlafende Tastatur soll nicht erst als bereit gelten
+            k.einmalig("tastatur", &s.w.tastatur, |neu| {
+                if neu || frisch || !s.w.synchron {
+                    // Direkt nach dem Verbinden kann noch die Antwort auf ein altes Bild dazwischenkommen
+                    return t.setzen(&s.w.tastatur, neu).or_else(|e| {
+                        if !frisch {
+                            return Err(e);
+                        }
+                        sleep(Duration::from_millis(200));
+                        t.setzen(&s.w.tastatur, neu)
+                    });
+                }
+                Ok(())
+            })?;
             k.log(&tf!("Tastatur: {} gesetzt{}", "Keyboard: set to {}{}", sprache::name(&s.w.tastatur.effekt), if s.w.synchron { tx(" (synchron)", " (synced)") } else { "" }));
             Ok(())
         }) && k.versuchen("Tastatur", ASUS_LICHT, &mut v, || {
@@ -670,7 +868,91 @@ fn tastatur_schleife(k: Arc<Kern>) {
     }
 }
 
+/// Geräte nach dem offenen Standard LampArray, alle zusammen in einem Thread.
+fn lampen_schleife(k: Arc<Kern>) {
+    const WER: &str = "RGB-Geräte";
+    let (mut v, mut neustart) = (Versuch::default(), 0);
+    let mut offen: Vec<(String, HidAngaben, LampArray)> = vec![];
+    while !k.ende.warten(0) {
+        let s = k.stand();
+        if neustart != k.neustarts.load(Relaxed) {
+            neustart = k.neustarts.load(Relaxed);
+            offen.clear();
+        }
+        let ids = s.aktive(Weg::LampArray);
+        offen.retain(|(id, a, l)| {
+            let bleibt = ids.contains(id);
+            if !bleibt {
+                l.freigeben(a);
+            }
+            bleibt
+        });
+        if ids.is_empty() {
+            k.pausieren(WER, &s);
+            continue;
+        }
+        let ok = k.versuchen(WER, 0, &mut v, || {
+            for id in &ids {
+                if !offen.iter().any(|o| &o.0 == id) {
+                    let Some(a) = hid_suchen(id, |a| (a.seite, a.nutzung) == (0x59, 1)) else { continue };
+                    let l = LampArray::neu(&a)?;
+                    offen.push((id.clone(), a, l));
+                }
+            }
+            if offen.is_empty() { Err(tx("wartet auf das Gerät", "waiting for the device").into()) } else { Ok(()) }
+        }) && k.versuchen(WER, 0, &mut v, || {
+            let ms = offen.iter().fold(40.0, |m: f64, o| m.max(o.2.ms));
+            k.mitspielen(WER, &s, 0, &s.w.weitere, lamparray::SPALTEN, ms, |b| offen.iter_mut().try_for_each(|(_, a, l)| l.bild(b, a.merkmal)))
+        });
+        if !ok {
+            offen.clear();
+            k.ende.warten(1000);
+        }
+    }
+    offen.iter().for_each(|(_, a, l)| l.freigeben(a));
+}
+
+/// Geräte anderer Hersteller über OpenRGB, solange es läuft.
+fn openrgb_schleife(k: Arc<Kern>) {
+    const WER: &str = "OpenRGB";
+    let mut v = Versuch::default();
+    let mut verbindung: Option<OpenRgb> = None;
+    while !k.ende.warten(0) {
+        if k.herstellerprogramme.load(Relaxed) & OPENRGB == 0 {
+            verbindung = None;
+            k.openrgb_melden(vec![]);
+            k.hinweis_weg(WER);
+            k.ende.warten(3000);
+            continue;
+        }
+        let ok = k.versuchen(WER, 0, &mut v, || {
+            if verbindung.is_none() {
+                let o = OpenRgb::neu(PORT)?;
+                k.openrgb_melden(o.regler.clone());
+                verbindung = Some(o);
+            }
+            let s = k.stand();
+            let o = verbindung.as_mut().unwrap();
+            if o.uebernehmen(|r| s.aktiv(&r.geraet().id))? == 0 {
+                k.ende.warten(1500);
+                return o.liste_pruefen();
+            }
+            k.mitspielen(WER, &s, 0, &s.w.weitere, lamparray::SPALTEN, 40.0, |b| o.bild(b))
+        });
+        if !ok {
+            verbindung = None;
+            k.ende.warten(1000);
+        }
+    }
+}
+
 impl Kern {
+    /// Das Gerät ist abgewählt oder nicht da.
+    fn pausieren(&self, wer: &str, s: &Stand) {
+        self.hinweis_weg(wer);
+        let _ = self.stillhalten(s, 0);
+    }
+
     /// Das Gerät spielt selbst; warten, bis sich etwas ändert.
     fn stillhalten(&self, s: &Stand, konflikt: u32) -> Ergebnis<()> {
         let neustart = self.neustarts.load(Relaxed);
@@ -682,6 +964,22 @@ impl Kern {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nur_gewaehlte_geraete() {
+        let stand = |liste: Vec<Geraet>, wahl: &[(&str, bool)]| {
+            let k = Konfig { geraete: wahl.iter().map(|(n, an)| (n.to_string(), *an)).collect(), ..Default::default() };
+            Stand { w: k.clone(), k, nr: 0, geraete: Arc::new(liste) }
+        };
+        let s = stand(geraete::muster(), &[]);
+        assert!([geraete::PUMPE, geraete::AURA, geraete::LIANLI, geraete::RAM, geraete::AZOTH].iter().all(|id| s.aktiv(id)));
+        assert!(s.aktive(Weg::Steuerung).is_empty() && s.aktiv("openrgb:x") && !s.aktiv("hid:1532:00b7"));
+        let s = stand(geraete::muster(), &[(geraete::AURA, false), ("hid:1e71:2007", true)]);
+        assert!(!s.aktiv(geraete::AURA) && s.aktive(Weg::Steuerung) == ["hid:1e71:2007"]);
+        // Nicht angeschlossen: nur mit ausdrücklicher Wahl, und nie die Pumpe eines anderen Mainboards
+        let s = stand(vec![], &[(geraete::AZOTH, true), (geraete::PUMPE, true)]);
+        assert!(s.aktiv(geraete::AZOTH) && !s.aktiv(geraete::AURA) && !s.aktiv(geraete::PUMPE));
+    }
 
     #[test]
     fn leistung_ist_das_maximum() {

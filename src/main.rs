@@ -6,16 +6,20 @@ mod bild;
 mod drossel;
 mod effekte;
 mod einrichten;
+mod geraete;
 mod kern;
 mod konfig;
+mod lamparray;
 mod luefter;
 mod material;
 mod netz;
+mod openrgb;
 mod ram;
 mod seiten;
 mod skins;
 mod spiele;
 mod sprache;
+mod steuerungen;
 mod system;
 mod tinyuz;
 mod ui;
@@ -98,6 +102,11 @@ fn main() {
         let fehler = netz::verbinden();
         let ms = zeit.elapsed().as_millis();
         return drop(std::fs::write(datei, format!("vorher {vorher}, nachher {}, {ms} ms, Fehler {fehler:?}", zahl())));
+    }
+    if let Some(datei) = nach("--geraete") {
+        let zeit = std::time::Instant::now();
+        let text: Vec<String> = geraete::alle().iter().map(|g| format!("{:?} | {} | {} | {:?} | {}", g.art, g.id, g.name, g.weg, g.vorgabe())).collect();
+        return drop(std::fs::write(datei, format!("{:.0} ms\r\n{}", zeit.elapsed().as_secs_f64() * 1e3, text.join("\r\n"))));
     }
     if let Some(datei) = nach("--fuehler") {
         return fuehler_ausgeben(&datei);
@@ -699,13 +708,14 @@ fn bild_ausgeben(datei: &str, seite: usize, skin: usize, hoehe: usize, einzeln: 
     let sprache = if std::env::args().any(|a| a == "--englisch") { Sprache::Englisch } else { Sprache::Deutsch };
     sprache::setzen(sprache);
     if let Some(n) = std::env::args().skip_while(|x| x != "--installer").nth(1).and_then(|n| n.parse().ok()) {
-        let e = in_bild(620, 470, |z| unsafe {
+        let (gb, gh) = einrichten::GROESSE;
+        let e = in_bild(gb, gh, |z| unsafe {
             let (mut a, mut ui) = (einrichten::Ansicht::muster(n), Ui::neu(z, skins::skin(skins::SETUP)));
             ui.z.ziel.BeginDraw();
-            a.zeichnen(&mut ui, (620, 470), 1.0);
+            a.zeichnen(&mut ui, (gb as u32, gh as u32), 1.0);
             ui.z.ziel.EndDraw(None, None)
         });
-        return bmp_schreiben(datei, 620, 470, e);
+        return bmp_schreiben(datei, gb, gh, e);
     }
     let (b, h) = (1164usize, hoehe);
     // Eigener Ordner je Aufruf, damit mehrere gleichzeitig laufen können
@@ -726,6 +736,13 @@ fn bild_ausgeben(datei: &str, seite: usize, skin: usize, hoehe: usize, einzeln: 
             (a.seite, a.k.skin, a.k.synchron, a.k.sprache) = (seite, skin, !einzeln, sprache);
             a.status.gruppen = vec![("01:0a".into(), 3, vec![812, 805, 799]), ("02:0b".into(), 3, vec![801, 808, 811])];
             (a.status.cpu, a.status.pumpe_upm, a.status.pumpe_soll, a.status.luefter_soll) = (Some(47), Some(1523), 25, 800);
+            a.status.geraete = geraete::muster();
+            if std::env::args().any(|x| x == "--fremd") {
+                // So sieht es auf einem PC ohne die Geräte des Entwicklers aus
+                a.status.geraete.retain(|g| g.id.contains(':'));
+                a.status.gruppen = vec![("hid:1b1c:0c10:0".into(), 1, vec![912]), ("hid:1b1c:0c10:1".into(), 1, vec![905])];
+                (a.status.cpu, a.status.pumpe_upm) = (None, None);
+            }
             a.k.spielwerte.insert(tx("beispiel.exe", "example.exe").into(), Spielwerte { upm: 1000, pumpe: 50 });
             a.verlauf = (0..720).map(|i| {
                 let last = if (250..520).contains(&i) { 1.0 } else { 0.0 };

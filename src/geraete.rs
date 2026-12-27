@@ -1,0 +1,330 @@
+//! Erkennt Mainboard, Lüftersteuerungen, RAM, Tastaturen und Mäuse aller Hersteller. Dabei wird nur gelesen, was
+//! Windows und das BIOS ohnehin wissen; an die Geräte selbst geht nichts.
+
+use crate::{luefter, openrgb::{OpenRgb, Regler, PORT}, sprache::{tf, tx}, steuerungen, system::*};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Art {
+    Mainboard,
+    Luefter,
+    Ram,
+    Tastatur,
+    Maus,
+    Weitere,
+}
+
+/// Auf welchem Weg Frostwave das Gerät bedient.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Weg {
+    /// Eigener Treiber, an echten Geräten erprobt
+    Eigen,
+    /// Lüftersteuerung nach dem Vorbild der Linux-Treiber
+    Steuerung,
+    /// Offener Standard für Licht (HID LampArray, in Windows „Dynamische Beleuchtung“)
+    LampArray,
+    OpenRgb,
+    /// Nur Messwerte
+    Messen,
+    Erkannt,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Geraet {
+    pub id: String,
+    pub art: Art,
+    pub name: String,
+    pub weg: Weg,
+}
+
+pub const PUMPE: &str = "mainboard-pumpe";
+pub const BOARD: &str = "mainboard";
+pub const AURA: &str = "aura";
+pub const RAM: &str = "ram";
+pub const LIANLI: &str = "lianli-funk";
+pub const AZOTH: &str = "azoth";
+
+impl Geraet {
+    pub fn steuerbar(&self) -> bool {
+        !matches!(self.weg, Weg::Erkannt | Weg::Messen)
+    }
+    /// Ohne ausdrückliche Wahl: Licht an; eine Kühlung, die sich hier nicht erproben ließ, nur auf Wunsch.
+    pub fn vorgabe(&self) -> bool {
+        self.weg != Weg::Steuerung && self.steuerbar()
+    }
+    pub fn gewaehlt(&self, wahl: &BTreeMap<String, bool>) -> bool {
+        self.steuerbar() && wahl.get(&self.id).copied().unwrap_or(self.vorgabe())
+    }
+    pub fn text(&self) -> &'static str {
+        match self.weg {
+            Weg::Eigen if self.id == PUMPE => tx("Pumpe und Temperatur", "Pump and temperature"),
+            Weg::Eigen if self.id == LIANLI => tx("Lüfter und Licht", "Fans and lights"),
+            Weg::Eigen => tx("Licht", "Lights"),
+            Weg::Steuerung => tx("Lüfter · noch nicht am Gerät erprobt", "Fans · not yet tested on real hardware"),
+            Weg::LampArray => tx("Licht · offener Standard", "Lights · open standard"),
+            Weg::OpenRgb => tx("Licht · über OpenRGB", "Lights · through OpenRGB"),
+            Weg::Messen => tx("Nur Temperatur", "Temperature only"),
+            Weg::Erkannt if self.art == Art::Luefter => tx("Erkannt, noch nicht steuerbar", "Detected, no control yet"),
+            Weg::Erkannt => tx("Erkannt · evtl. über OpenRGB steuerbar", "Detected · may work through OpenRGB"),
+        }
+    }
+    pub fn symbol(&self) -> char {
+        match self.art {
+            Art::Mainboard => '\u{E950}',
+            Art::Luefter => '\u{E9CA}',
+            Art::Ram => '\u{E964}',
+            Art::Tastatur => '\u{E765}',
+            Art::Maus => '\u{E962}',
+            Art::Weitere => '\u{E793}',
+        }
+    }
+}
+
+pub fn art_name(a: Art) -> &'static str {
+    match a {
+        Art::Mainboard => tx("Mainboard", "Motherboard"),
+        Art::Luefter => tx("Lüfter", "Fans"),
+        Art::Ram => tx("RAM", "Memory"),
+        Art::Tastatur => tx("Tastatur", "Keyboard"),
+        Art::Maus => tx("Maus", "Mouse"),
+        Art::Weitere => tx("Weitere", "Other"),
+    }
+}
+
+/// Hersteller nach USB-Kennung
+fn hersteller(vid: u16) -> Option<&'static str> {
+    Some(match vid {
+        0x0B05 => "ASUS",
+        0x1B1C => "Corsair",
+        0x046D => "Logitech",
+        0x1532 => "Razer",
+        0x1038 => "SteelSeries",
+        0x1462 | 0x0DB0 => "MSI",
+        0x1044 => "Gigabyte",
+        0x26CE => "ASRock",
+        0x1E71 => "NZXT",
+        0x0CF2 => "Lian Li",
+        0x264A => "Thermaltake",
+        0x2516 => "Cooler Master",
+        0x0951 => "HyperX",
+        0x1E7D | 0x10F5 => "Roccat",
+        0x3434 => "Keychron",
+        0x31E3 => "Wooting",
+        0x3842 => "EVGA",
+        0x24F0 => "Das Keyboard",
+        0x046A => "Cherry",
+        0x045E => "Microsoft",
+        0x05AC => "Apple",
+        0x413C => "Dell",
+        0x03F0 => "HP",
+        0x17EF => "Lenovo",
+        _ => return None,
+    })
+}
+
+/// Setzt Hersteller und Modell zusammen, ohne den Hersteller doppelt zu nennen.
+fn benennen(firma: &str, modell: &str, sonst: &str) -> String {
+    let modell = if modell.trim().is_empty() { sonst } else { modell.trim() };
+    // „ROG“ steht für ASUS, das muss niemand zusätzlich lesen
+    if firma.is_empty() || modell.to_lowercase().contains(&firma.to_lowercase()) || modell.starts_with("ROG ") { modell.into() } else { format!("{firma} {modell}") }
+}
+
+/// Alles, was sich ohne fremde Programme finden lässt.
+pub fn suchen() -> Vec<Geraet> {
+    let mut v = vec![];
+    let g = |id: &str, art, name: String, weg| Geraet { id: id.into(), art, name, weg };
+    let bios = |n: &str| registry_text(HKLM, r"HARDWARE\DESCRIPTION\System\BIOS", n).unwrap_or_default();
+    let board = bios("BaseBoardProduct");
+    let firma = kurz(&bios("BaseBoardManufacturer"));
+    let board_name = benennen(&firma, &board, tx("Unbekanntes Mainboard", "Unknown motherboard"));
+    let eigenes = board == MAINBOARD;
+    v.push(match (eigenes, luefter::temperatur_lesbar(&firma, &board)) {
+        (true, _) => g(PUMPE, Art::Mainboard, board_name.clone(), Weg::Eigen),
+        (_, true) => g(BOARD, Art::Mainboard, board_name.clone(), Weg::Messen),
+        _ => g(BOARD, Art::Mainboard, board_name.clone(), Weg::Erkannt),
+    });
+    if luefter::angeschlossen() {
+        v.push(g(LIANLI, Art::Luefter, tx("Lian Li Funklüfter", "Lian Li wireless fans").into(), Weg::Eigen));
+    }
+    if let Some((name, anzahl)) = speicher(&firmware_tabelle()) {
+        v.push(g(RAM, Art::Ram, if anzahl > 1 { format!("{anzahl} × {name}") } else { name }, if eigenes { Weg::Eigen } else { Weg::Erkannt }));
+    }
+
+    // Ein USB-Gerät hat meist mehrere Schnittstellen; zusammen ergeben sie einen Eintrag
+    let mut usb: BTreeMap<(u16, u16), Vec<HidAngaben>> = BTreeMap::new();
+    for h in hid_liste().iter().filter_map(|p| hid_angaben(p)) {
+        usb.entry((h.vid, h.pid)).or_default().push(h);
+    }
+    for ((vid, pid), mut teile) in usb {
+        teile.sort_by(|a, b| a.pfad.cmp(&b.pfad));
+        let produkt = teile.iter().map(|t| t.produkt.as_str()).find(|p| !p.trim().is_empty()).unwrap_or("").to_string();
+        let firma = hersteller(vid).map(String::from).unwrap_or_else(|| kurz(teile.iter().map(|t| t.hersteller.as_str()).find(|p| !p.trim().is_empty()).unwrap_or("")));
+        let id = format!("hid:{vid:04x}:{pid:04x}");
+        let lampen = teile.iter().any(|t| (t.seite, t.nutzung) == (0x59, 1));
+        let art = art_bestimmen(&produkt, &teile);
+        if (vid, pid) == (0x0B05, 0x18F3) {
+            v.push(g(AURA, Art::Mainboard, tx("ASUS Aura und RGB-Anschlüsse", "ASUS Aura and RGB headers").into(), Weg::Eigen));
+        } else if (vid, pid) == (0x0B05, 0x1ACE) {
+            v.push(g(AZOTH, Art::Tastatur, "ASUS ROG Azoth".into(), Weg::Eigen));
+        } else if let Some(name) = steuerungen::bekannt(vid, pid) {
+            v.push(g(&id, Art::Luefter, name.into(), Weg::Steuerung));
+        } else if lampen {
+            v.push(g(&id, art.unwrap_or(Art::Weitere), benennen(&firma, &produkt, tx("RGB-Gerät", "RGB device")), Weg::LampArray));
+        } else if let Some(art) = art {
+            v.push(g(&id, art, benennen(&firma, &produkt, art_name(art)), Weg::Erkannt));
+        } else if matches!(vid, 0x1E71 | 0x0CF2 | 0x264A) {
+            v.push(g(&id, Art::Luefter, benennen(&firma, &produkt, tx("Steuerung", "controller")), Weg::Erkannt));
+        }
+    }
+    v.sort_by_key(|g| g.art);
+    v
+}
+
+/// Ergänzt, was OpenRGB bedienen kann. Geräte, für die Frostwave selbst einen Weg hat, bleiben dabei: Zwei Programme am
+/// selben Gerät kämen sich in die Quere.
+pub fn vereinen(eigene: &[Geraet], regler: &[Regler]) -> Vec<Geraet> {
+    let mut v = eigene.to_vec();
+    let gibt = |id: &str| eigene.iter().any(|g| g.id == id && g.steuerbar());
+    for r in regler {
+        let neu = r.geraet();
+        let usb = |g: &Geraet| g.id.strip_prefix("hid:").and_then(|k| k.split_once(':')).is_some_and(|(vid, pid)| r.ist_usb(vid, pid));
+        let vergeben = eigene.iter().any(|g| g.weg == Weg::LampArray && usb(g))
+            || gibt(AURA) && (neu.art == Art::Mainboard || r.ist_usb("0b05", "18f3"))
+            || gibt(AZOTH) && (r.ist_usb("0b05", "1ace") || neu.name.contains("Azoth"))
+            || gibt(RAM) && neu.art == Art::Ram;
+        if vergeben || v.iter().any(|g| g.id == neu.id) {
+            continue;
+        }
+        // Bisher nur Erkanntes macht dem steuerbaren Eintrag Platz
+        v.retain(|g| g.weg != Weg::Erkannt || !(usb(g) || g.art == neu.art && matches!(g.art, Art::Mainboard | Art::Ram)));
+        v.push(neu);
+    }
+    v.sort_by_key(|g| g.art);
+    v
+}
+
+/// Für das Setup: alles auf einmal, auch über OpenRGB, falls es gerade läuft.
+pub fn alle() -> Vec<Geraet> {
+    let regler = OpenRgb::neu(PORT).map(|o| o.regler).unwrap_or_default();
+    vereinen(&suchen(), &regler)
+}
+
+/// Beispiele für Bilder der Oberfläche.
+pub fn muster() -> Vec<Geraet> {
+    let g = |id: &str, art, name: &str, weg| Geraet { id: id.into(), art, name: name.into(), weg };
+    vec![
+        g(PUMPE, Art::Mainboard, "ROG CROSSHAIR VIII DARK HERO", Weg::Eigen),
+        g(AURA, Art::Mainboard, tx("ASUS Aura und RGB-Anschlüsse", "ASUS Aura and RGB headers"), Weg::Eigen),
+        g(LIANLI, Art::Luefter, tx("Lian Li Funklüfter", "Lian Li wireless fans"), Weg::Eigen),
+        g("hid:1e71:2007", Art::Luefter, "NZXT Kraken X", Weg::Steuerung),
+        g(RAM, Art::Ram, "4 × G.Skill F4-3600C14-8GTZNB", Weg::Eigen),
+        g(AZOTH, Art::Tastatur, "ASUS ROG Azoth", Weg::Eigen),
+        g("openrgb:x", Art::Maus, "Logitech G502 HERO", Weg::OpenRgb),
+        g("hid:1532:00b7", Art::Maus, "Razer DeathAdder V3 Pro", Weg::Erkannt),
+    ]
+}
+
+/// Mäuse melden oft auch eine Tastatur und umgekehrt. Es zählt der Name, sonst die erste Schnittstelle.
+fn art_bestimmen(produkt: &str, teile: &[HidAngaben]) -> Option<Art> {
+    let p = produkt.to_lowercase();
+    let gibt = |n: u16| teile.iter().any(|t| (t.seite, t.nutzung) == (1, n));
+    if !gibt(6) && !gibt(2) {
+        return None;
+    }
+    if p.contains("mouse") || p.contains("maus") {
+        return Some(Art::Maus);
+    }
+    if p.contains("keyboard") || p.contains("tastatur") {
+        return Some(Art::Tastatur);
+    }
+    teile.iter().find_map(|t| match (t.seite, t.nutzung) {
+        (1, 6) => Some(Art::Tastatur),
+        (1, 2) => Some(Art::Maus),
+        _ => None,
+    })
+}
+
+fn kurz(firma: &str) -> String {
+    let f = firma.trim();
+    let l = f.to_lowercase();
+    for (teil, name) in [
+        ("asus", "ASUS"), ("gigabyte", "Gigabyte"), ("giga-byte", "Gigabyte"), ("micro-star", "MSI"), ("asrock", "ASRock"), ("g skill", "G.Skill"), ("g.skill", "G.Skill"),
+        ("corsair", "Corsair"), ("kingston", "Kingston"), ("crucial", "Crucial"), ("micron", "Micron"), ("samsung", "Samsung"), ("hynix", "SK hynix"), ("team", "TeamGroup"),
+        ("patriot", "Patriot"), ("adata", "ADATA"), ("biostar", "Biostar"), ("evga", "EVGA"), ("nzxt", "NZXT"), ("lexar", "Lexar"), ("thermaltake", "Thermaltake"),
+    ] {
+        if l.contains(teil) {
+            return name.into();
+        }
+    }
+    if matches!(l.as_str(), "" | "unknown" | "undefined" | "to be filled by o.e.m.") { String::new() } else { f.into() }
+}
+
+/// Bestückte Speichermodule aus den SMBIOS-Tabellen (Typ 17): Bezeichnung des ersten und Anzahl.
+fn speicher(t: &[u8]) -> Option<(String, usize)> {
+    let mut module: Vec<String> = vec![];
+    let mut i = 0;
+    while i + 4 <= t.len() {
+        let laenge = t[i + 1] as usize;
+        let texte = i + laenge;
+        if laenge < 4 || texte + 2 > t.len() {
+            break;
+        }
+        // Die Texte stehen hinter dem festen Teil, jeder mit einer Null am Ende, ganz zum Schluss eine zweite
+        let ende = (texte..t.len() - 1).find(|&k| t[k] == 0 && t[k + 1] == 0)?;
+        if t[i] == 17 && laenge >= 0x1B && u16::from_le_bytes([t[i + 0x0C], t[i + 0x0D]]) != 0 {
+            let text = |stelle: usize| match t[i + stelle] {
+                0 => String::new(),
+                n => t[texte..ende].split(|&b| b == 0).nth(n as usize - 1).map(|s| String::from_utf8_lossy(s).trim().to_string()).unwrap_or_default(),
+            };
+            module.push(benennen(&kurz(&text(0x17)), &text(0x1A), tx("Arbeitsspeicher", "memory")));
+        }
+        i = ende + 2;
+    }
+    module.first().map(|m| (m.clone(), module.len()))
+}
+
+/// Zusammenfassung für das Protokoll.
+pub fn liste(alle: &[Geraet]) -> String {
+    let namen: Vec<String> = alle.iter().map(|g| format!("{} ({})", g.name, g.text())).collect();
+    tf!("Erkannt: {}", "Detected: {}", namen.join("; "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn speichermodule() {
+        let modul = |groesse: u16| {
+            let mut m = vec![0u8; 0x28];
+            (m[0], m[1]) = (17, 0x28);
+            m[0x0C..0x0E].copy_from_slice(&groesse.to_le_bytes());
+            (m[0x17], m[0x1A]) = (1, 2);
+            m.extend(b"G Skill Intl\0F4-3600C14\0\0");
+            m
+        };
+        let t = [modul(8192), modul(0), modul(8192), vec![127, 4, 0, 0, 0, 0]].concat();
+        assert_eq!(speicher(&t), Some(("G.Skill F4-3600C14".into(), 2)));
+        // Abgeschnittene oder unsinnige Tabellen dürfen nicht abstürzen
+        for n in 0..t.len() {
+            let _ = speicher(&t[..n]);
+        }
+        assert_eq!(speicher(&[17, 0, 0, 0, 0, 0]), None);
+    }
+
+    #[test]
+    fn maus_mit_tastatur() {
+        let t = |seite, nutzung| HidAngaben { seite, nutzung, ..Default::default() };
+        assert_eq!(art_bestimmen("Razer DeathAdder", &[t(1, 2), t(1, 6)]), Some(Art::Maus));
+        assert_eq!(art_bestimmen("Gaming Mouse", &[t(1, 6), t(1, 2)]), Some(Art::Maus));
+        assert_eq!(art_bestimmen("Headset", &[t(12, 1)]), None);
+    }
+
+    #[test]
+    fn untestete_kuehlung_nur_auf_wunsch() {
+        let mut g = Geraet { id: "hid:1e71:2007".into(), art: Art::Luefter, name: String::new(), weg: Weg::Steuerung };
+        assert!(!g.gewaehlt(&BTreeMap::new()) && g.gewaehlt(&BTreeMap::from([(g.id.clone(), true)])));
+        g.weg = Weg::Erkannt;
+        assert!(!g.gewaehlt(&BTreeMap::from([(g.id.clone(), true)])));
+    }
+}

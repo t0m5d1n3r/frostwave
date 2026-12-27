@@ -134,6 +134,10 @@ pub struct Konfig {
     pub synchron: bool,
     pub gemeinsam: Licht,
     pub versatz_ms: i32,
+    /// Alle übrigen RGB-Geräte
+    pub weitere: Licht,
+    /// Gewählte und abgewählte Geräte; was hier fehlt, folgt der Vorgabe
+    pub geraete: BTreeMap<String, bool>,
 }
 
 impl Default for Konfig {
@@ -179,6 +183,8 @@ impl Default for Konfig {
             synchron: true,
             gemeinsam: Licht::default(),
             versatz_ms: 0,
+            weitere: Licht::default(),
+            geraete: BTreeMap::new(),
         }
     }
 }
@@ -218,6 +224,7 @@ impl Konfig {
             k.rgb.iter_mut().for_each(|l| *l = g.clone());
             k.mainboard = g.clone();
             k.ram = g.clone();
+            k.weitere = g.clone();
             k.tastatur = g;
         }
         k
@@ -255,7 +262,7 @@ impl Konfig {
             }
         }
         let k = &mut self;
-        let mut lichter: Vec<&mut Licht> = vec![&mut k.mainboard, &mut k.ram, &mut k.tastatur, &mut k.gemeinsam];
+        let mut lichter: Vec<&mut Licht> = vec![&mut k.mainboard, &mut k.ram, &mut k.tastatur, &mut k.weitere, &mut k.gemeinsam];
         lichter.extend(k.rgb.iter_mut().chain(&mut k.argb).chain(k.gruppen.values_mut().map(|g| &mut g.licht)));
         for l in lichter {
             l.farben.resize(4, "#FFFFFF".into());

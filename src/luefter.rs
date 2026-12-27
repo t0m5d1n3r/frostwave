@@ -46,12 +46,18 @@ pub fn pwm_fuer(upm: i32) -> u8 {
     }
 }
 
+const KLASSE_LIANLI: Guid = Guid(0x1D4B2365, 0x4749, 0x48EA, [0xB3, 0x8A, 0x7C, 0x6F, 0xDD, 0xDD, 0x7E, 0x26]);
+
+/// Steckt der Funkcontroller?
+pub fn angeschlossen() -> bool {
+    crate::system::angeschlossen(&KLASSE_LIANLI, "vid_0416&pid_8040")
+}
+
 impl LianLi {
     pub fn neu() -> Ergebnis<LianLi> {
-        let klasse = Guid(0x1D4B2365, 0x4749, 0x48EA, [0xB3, 0x8A, 0x7C, 0x6F, 0xDD, 0xDD, 0x7E, 0x26]);
         Ok(LianLi {
-            sender: WinUsb::neu(&klasse, "vid_0416&pid_8040", tx("Der Lian-Li-Sender", "The Lian Li transmitter"))?,
-            empfaenger: WinUsb::neu(&klasse, "vid_0416&pid_8041", tx("Der Lian-Li-Empfänger", "The Lian Li receiver"))?,
+            sender: WinUsb::neu(&KLASSE_LIANLI, "vid_0416&pid_8040", tx("Der Lian-Li-Sender", "The Lian Li transmitter"))?,
+            empfaenger: WinUsb::neu(&KLASSE_LIANLI, "vid_0416&pid_8041", tx("Der Lian-Li-Empfänger", "The Lian Li receiver"))?,
             gruppen: BTreeMap::new(),
             mac: [0; 6],
             kanal: 8,
@@ -226,6 +232,44 @@ pub static ZUSCHLAG: AtomicI32 = AtomicI32::new(0);
 
 const BANK: u8 = 0x0A;
 
+/// Auf diesen Mainboards lässt sich der Lüfterchip über das ASUS-BIOS lesen (Liste aus dem Linux-Treiber nct6775).
+pub fn temperatur_lesbar(firma: &str, board: &str) -> bool {
+    firma == "ASUS" && include_str!("asus-boards.txt").lines().any(|b| b == board)
+}
+
+/// Prozessortemperatur auf Mainboards, deren Lüfter Frostwave nicht steuert. Hier wird nur gelesen.
+pub struct Fuehler {
+    bios: Bios,
+    amd: bool,
+}
+impl Fuehler {
+    pub fn neu() -> Ergebnis<Fuehler> {
+        let bios = Bios::oeffnen()?;
+        if bios.chip_lesen(0, 0x58)? != 0xC1 {
+            return Err(tx("Unerwarteter Lüfterchip", "Unexpected fan chip").into());
+        }
+        let hersteller = registry_text(HKLM, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "VendorIdentifier");
+        Ok(Fuehler { bios, amd: hersteller.as_deref() == Some("AuthenticAMD") })
+    }
+    pub fn cpu(&self) -> Ergebnis<i32> {
+        if self.amd {
+            return cpu_lesen(&self.bios);
+        }
+        // Intel: Gesucht ist ein Lüfterkanal, dessen Quelle der Prozessor selbst ist („PECI Agent 0“, Nummer 16)
+        for (i, bank) in [1u8, 2, 3, 8, 9, 10].into_iter().enumerate() {
+            if self.bios.chip_lesen(bank, 0x00)? & 0x1F == 16 {
+                return Ok(self.bios.chip_lesen(0, 0x73 + 2 * i as u8)? as i32);
+            }
+        }
+        Ok(self.bios.chip_lesen(1, 0x50)? as i32)
+    }
+}
+
+fn cpu_lesen(b: &Bios) -> Ergebnis<i32> {
+    let tsi = b.chip_lesen(4, 0x09)? as i32;
+    if (15..=115).contains(&tsi) { Ok(tsi + ZUSCHLAG.load(Relaxed)) } else { Ok(b.chip_lesen(1, 0x50)? as i32) }
+}
+
 impl Pumpe {
     pub fn neu() -> Ergebnis<Pumpe> {
         let p = Pumpe(Bios::neu()?);
@@ -238,8 +282,7 @@ impl Pumpe {
 
     /// Temperatur, die der Prozessor selbst meldet (Tctl über TSI); ersatzweise die der Lüftersteuerung.
     pub fn cpu(&self) -> Ergebnis<i32> {
-        let tsi = self.0.chip_lesen(4, 0x09)? as i32;
-        if (15..=115).contains(&tsi) { Ok(tsi + ZUSCHLAG.load(Relaxed)) } else { self.cpu_steuerung() }
+        cpu_lesen(&self.0)
     }
 
     /// Temperatur, nach der der Chip den CPU-Lüfter regelt; je nach BIOS der träge Fühler am Sockel.

@@ -3,11 +3,13 @@
 use crate::{
     bild,
     effekte::{self, Animation, Farbe, LEDS_JE_LUEFTER},
+    geraete::{self, Weg},
     kern::{Kern, Messung, Status},
     konfig::*,
     luefter::{MAX_UPM, MIN_PUMPE, MIN_UPM},
     ram, skins::{self, Ton, NAV, SKINS},
     sprache::{self, tf, tx, Sprache},
+    steuerungen,
     ui::*,
     usblicht, zeichen,
 };
@@ -55,7 +57,22 @@ pub struct Ansicht {
     pixel: (u32, u32),
 }
 
+/// Welche Einstellung ein Ziel der Lichtseite betrifft.
+#[derive(Clone, Copy, PartialEq)]
+enum Wo {
+    Gemeinsam,
+    AlleLuefter,
+    Gruppe(usize),
+    Mainboard,
+    Rgb(usize),
+    Argb(usize),
+    Ram,
+    Tastatur,
+    Weitere,
+}
+
 struct Ziel {
+    wo: Wo,
     name: String,
     eigene: Option<&'static [effekte::GeraeteEffekt]>,
     luefter: bool,
@@ -214,9 +231,9 @@ impl Ansicht {
             (_, p) => (PROFILE.iter().find(|x| x.0 == p).map_or("", |x| sprache::name(x.1)).into(), tx("festes Profil", "fixed profile").into()),
         };
         let karten = [
-            (tx("Prozessor", "Processor"), s.cpu.map_or(strich(), |t| t.to_string()), "°C", if self.k.drosselschutz { tf!("Drosselschutz ab {} °C", "Throttle guard at {} °C", self.k.drosselschutz_temperatur) } else { tx("Drosselschutz aus", "Throttle guard off").into() }),
-            (tx("Lüfter", "Fans"), upm, tx("U/min", "rpm"), tf!("Soll {} · {} Lüfter", "Target {} · {} fans", s.luefter_soll, alle.len())),
-            (tx("Wasserpumpe", "Water pump"), s.pumpe_upm.map_or(strich(), |u| u.to_string()), tx("U/min", "rpm"), tf!("Leistung {} %", "Power {} %", s.pumpe_soll)),
+            (tx("Prozessor", "Processor"), s.cpu.map_or(strich(), |t| t.to_string()), "°C", if s.cpu.is_none() { tx("hier nicht messbar", "not measurable here").into() } else if self.k.drosselschutz { tf!("Drosselschutz ab {} °C", "Throttle guard at {} °C", self.k.drosselschutz_temperatur) } else { tx("Drosselschutz aus", "Throttle guard off").into() }),
+            (tx("Lüfter", "Fans"), upm, tx("U/min", "rpm"), if alle.is_empty() { tx("nichts gewählt", "none selected").into() } else { tf!("Soll {} · {} Lüfter", "Target {} · {} fans", s.luefter_soll, alle.len()) }),
+            (tx("Wasserpumpe", "Water pump"), s.pumpe_upm.map_or(strich(), |u| u.to_string()), tx("U/min", "rpm"), if s.pumpe_upm.is_some() { tf!("Leistung {} %", "Power {} %", s.pumpe_soll) } else { tx("nicht gesteuert", "not controlled").into() }),
             (tx("Betrieb", "Mode"), modus.0, "", modus.1),
         ];
         for (i, (name, wert, einheit, klein)) in karten.iter().enumerate() {
@@ -301,7 +318,7 @@ impl Ansicht {
         for (i, n) in namen.iter().enumerate() {
             let zy = c.y + i as f32 * 44.0;
             let mut g = self.k.gruppe(n);
-            ui.text(&tf!("Lüftergruppe {}", "Fan group {}", i + 1), r(c.x, zy, 130.0, 34.0), 14.0, Lage::Links);
+            ui.text(&steuerungen::kurzname(n).unwrap_or_else(|| tf!("Lüftergruppe {}", "Fan group {}", i + 1)), r(c.x, zy, 130.0, 34.0), 14.0, Lage::Links);
             if ui.zahl("gruppe", i, c.x + 132.0, zy, &mut g.upm, MIN_UPM, MAX_UPM, 50) {
                 self.k.gruppen.insert(n.clone(), g);
                 self.geaendert = true;
@@ -350,58 +367,75 @@ impl Ansicht {
     // ---- Licht ----
 
     fn ziele(&self) -> Vec<Ziel> {
-        let z = |name: &str, eigene, luefter, leds| Ziel { name: name.into(), eigene, luefter, leds };
+        let z = |wo, name: &str, eigene, luefter, leds| Ziel { wo, name: name.into(), eigene, luefter, leds };
         if self.k.synchron {
-            return vec![z(tx("Alle Geräte", "All devices"), None, true, 0)];
+            return vec![z(Wo::Gemeinsam, tx("Alle Geräte", "All devices"), None, true, 0)];
         }
-        let mut v = vec![z(tx("Alle Lüfter", "All fans"), None, true, 0)];
-        v.extend((0..self.status.gruppen.len()).map(|i| z(&tf!("Gruppe {}", "Group {}", i + 1), None, true, 0)));
-        v.push(z(tx("Mainboard", "Board"), None, false, 6));
-        v.extend((0..2).map(|i| z(&format!("RGB {}", i + 1), None, false, 1)));
-        v.extend((0..2).map(|i| z(&format!("ARGB {}", i + 1), None, false, self.k.argb[i].leds as usize)));
-        v.push(z(tx("RAM", "Memory"), Some(&ram::EFFEKTE), false, 0));
-        v.push(z(tx("Tastatur", "Keyboard"), Some(&usblicht::TASTATUR_EFFEKTE), false, 0));
+        // Nur anbieten, was da und gewählt ist
+        let an = |id: &str| self.status.geraete.iter().any(|g| g.id == id && g.gewaehlt(&self.k.geraete));
+        let mut v = vec![];
+        let gruppen = self.lichtgruppen().len();
+        if gruppen > 0 || an(geraete::LIANLI) {
+            v.push(z(Wo::AlleLuefter, tx("Alle Lüfter", "All fans"), None, true, 0));
+        }
+        v.extend((0..gruppen).map(|i| z(Wo::Gruppe(i), &tf!("Gruppe {}", "Group {}", i + 1), None, true, 0)));
+        if an(geraete::AURA) {
+            v.push(z(Wo::Mainboard, tx("Mainboard", "Board"), None, false, 6));
+            v.extend((0..2).map(|i| z(Wo::Rgb(i), &format!("RGB {}", i + 1), None, false, 1)));
+            v.extend((0..2).map(|i| z(Wo::Argb(i), &format!("ARGB {}", i + 1), None, false, self.k.argb[i].leds as usize)));
+        }
+        if an(geraete::RAM) {
+            v.push(z(Wo::Ram, tx("RAM", "Memory"), Some(&ram::EFFEKTE), false, 0));
+        }
+        if an(geraete::AZOTH) {
+            v.push(z(Wo::Tastatur, tx("Tastatur", "Keyboard"), Some(&usblicht::TASTATUR_EFFEKTE), false, 0));
+        }
+        if v.is_empty() || self.status.geraete.iter().any(|g| matches!(g.weg, Weg::LampArray | Weg::OpenRgb) && g.gewaehlt(&self.k.geraete)) {
+            v.push(z(Wo::Weitere, tx("Weitere", "Other"), None, false, 16));
+        }
         v
     }
 
-    fn licht_lesen(&self, n: usize) -> Licht {
-        let g = self.status.gruppen.len();
-        let gruppe = |i: usize| self.status.gruppen.get(i).map_or(Gruppe::default().licht, |x| self.k.gruppe(&x.0).licht);
-        match n {
-            _ if self.k.synchron => self.k.gemeinsam.clone(),
-            0 => gruppe(0),
-            n if n <= g => gruppe(n - 1),
-            n => match n - g - 1 {
-                0 => self.k.mainboard.clone(),
-                i @ 1..=2 => self.k.rgb[i - 1].clone(),
-                i @ 3..=4 => self.k.argb[i - 3].clone(),
-                5 => self.k.ram.clone(),
-                _ => self.k.tastatur.clone(),
-            },
+    /// Lüftergruppen mit eigenem Licht; Anschlüsse an Lüftersteuerungen haben keins.
+    fn lichtgruppen(&self) -> Vec<&String> {
+        self.status.gruppen.iter().map(|g| &g.0).filter(|n| steuerungen::kurzname(n).is_none()).collect()
+    }
+
+    fn licht_lesen(&self, wo: Wo) -> Licht {
+        let gruppe = |i: usize| self.lichtgruppen().get(i).map_or(Gruppe::default().licht, |n| self.k.gruppe(n).licht);
+        match wo {
+            Wo::Gemeinsam => self.k.gemeinsam.clone(),
+            Wo::AlleLuefter => gruppe(0),
+            Wo::Gruppe(i) => gruppe(i),
+            Wo::Mainboard => self.k.mainboard.clone(),
+            Wo::Rgb(i) => self.k.rgb[i].clone(),
+            Wo::Argb(i) => self.k.argb[i].clone(),
+            Wo::Ram => self.k.ram.clone(),
+            Wo::Tastatur => self.k.tastatur.clone(),
+            Wo::Weitere => self.k.weitere.clone(),
         }
     }
 
-    fn licht_schreiben(&mut self, n: usize, l: Licht) {
+    fn licht_schreiben(&mut self, wo: Wo, l: Licht) {
         self.geaendert = true;
-        let g = self.status.gruppen.len();
-        match n {
-            _ if self.k.synchron => self.k.gemeinsam = l,
-            n if n <= g => {
-                for (i, x) in self.status.gruppen.iter().enumerate() {
-                    if n == 0 || i == n - 1 {
-                        let mut neu = self.k.gruppe(&x.0);
+        match wo {
+            Wo::Gemeinsam => self.k.gemeinsam = l,
+            Wo::AlleLuefter | Wo::Gruppe(_) => {
+                let namen: Vec<String> = self.lichtgruppen().into_iter().cloned().collect();
+                for (i, n) in namen.into_iter().enumerate() {
+                    if wo == Wo::AlleLuefter || wo == Wo::Gruppe(i) {
+                        let mut neu = self.k.gruppe(&n);
                         neu.licht = l.clone();
-                        self.k.gruppen.insert(x.0.clone(), neu);
+                        self.k.gruppen.insert(n, neu);
                     }
                 }
             }
-            n => match n - g - 1 {
-                0 => self.k.mainboard = l,
-                i @ 1..=2 => self.k.rgb[i - 1] = l,
-                i @ 3..=4 => self.k.argb[i - 3] = l,
-                5 => self.k.ram = l,
-                _ => self.k.tastatur = l,
-            },
+            Wo::Mainboard => self.k.mainboard = l,
+            Wo::Rgb(i) => self.k.rgb[i] = l,
+            Wo::Argb(i) => self.k.argb[i] = l,
+            Wo::Ram => self.k.ram = l,
+            Wo::Tastatur => self.k.tastatur = l,
+            Wo::Weitere => self.k.weitere = l,
         }
     }
 
@@ -432,7 +466,7 @@ impl Ansicht {
             y += 76.0;
         }
         let ziel = &ziele[self.ziel];
-        let mut l = self.licht_lesen(self.ziel);
+        let mut l = self.licht_lesen(ziel.wo);
         let vorher = l.clone();
 
         // Vorschau: läuft in einem eigenen, kleinen Bildausschnitt
@@ -503,14 +537,14 @@ impl Ansicht {
             if let Some(i) = ui.auswahl("bereich", r(c.x + 100.0, zeile(n), c.b - 94.0, 34.0), &[tx("Alles", "All"), tx("Außen", "Outer"), tx("Mitte", "Centre")], B.iter().position(|b| *b == l.bereich).unwrap_or(0)) {
                 l.bereich = B[i];
             }
-        } else if ziel.name.starts_with("ARGB") {
+        } else if matches!(ziel.wo, Wo::Argb(_)) {
             ui.text("LEDs", r(c.x, zeile(n), 96.0, 34.0), 14.0, Lage::Links);
             ui.zahl("leds", 0, c.x + 100.0, zeile(n), &mut l.leds, 1, 120, 1);
         }
         y += hoch;
 
         if l != vorher {
-            self.licht_schreiben(self.ziel, l.clone());
+            self.licht_schreiben(ziel.wo, l.clone());
             ui.nochmal = true;
         }
         if !self.k.synchron {
@@ -525,12 +559,12 @@ impl Ansicht {
 
     /// Kennt ein Gerät den Effekt nicht, leuchtet es statisch in der ersten Farbe.
     fn auf_alle(&mut self, von: &Licht) {
-        for (i, z) in self.ziele().iter().enumerate().skip(1) {
-            let alt = self.licht_lesen(i);
+        for z in self.ziele().iter().filter(|z| z.wo != Wo::AlleLuefter) {
+            let alt = self.licht_lesen(z.wo);
             let kennt = z.eigene.is_none_or(|e| e.iter().any(|e| e.name == von.effekt));
             let effekt = if kennt { von.effekt.clone() } else { "Statisch".into() };
             let bereich = if z.luefter { von.bereich } else { alt.bereich };
-            self.licht_schreiben(i, Licht { effekt, bereich, leds: alt.leds, ..von.clone() });
+            self.licht_schreiben(z.wo, Licht { effekt, bereich, leds: alt.leds, ..von.clone() });
         }
     }
 
@@ -773,6 +807,8 @@ impl Ansicht {
         }
         y += hoch + 16.0;
 
+        y = self.geraeteliste(ui, r(a.x, y, a.b, 0.0)) + 16.0;
+
         let c = ui.kasten(tx("Licht automatisch ausschalten", "Turn lights off automatically"), r(a.x, y, a.b, 182.0));
         self.geaendert |= ui.schalter(id("sperre", 0), r(c.x, c.y, c.b, 34.0), tx("Wenn der PC gesperrt ist", "When the PC is locked"), &mut self.k.dunkel_bei_sperre);
         self.geaendert |= ui.schalter(id("bildschirm", 0), r(c.x, c.y + 42.0, c.b, 34.0), tx("Wenn der Bildschirm aus ist", "When the screen is off"), &mut self.k.dunkel_bei_bildschirm_aus);
@@ -804,6 +840,45 @@ impl Ansicht {
         ui.leise(&format!("Version {}", env!("CARGO_PKG_VERSION")), r(c.x + 190.0, c.y + 92.0, c.b - 190.0, 34.0), 12.5, Lage::Rechts);
         y + 188.0
     }
+
+    /// Alles, was erkannt wurde, mit Schaltern für das, was Frostwave bedienen kann.
+    fn geraeteliste(&mut self, ui: &mut Ui, a: R) -> f32 {
+        let liste = std::mem::take(&mut self.status.geraete);
+        let hoch = 62.0 + 38.0 * liste.len() as f32 + 58.0;
+        let c = ui.kasten(tx("Geräte", "Devices"), r(a.x, a.y, a.b, hoch));
+        for (i, g) in liste.iter().enumerate() {
+            if geraetezeile(ui, i, r(c.x, c.y + i as f32 * 38.0, c.b, 34.0), g, &mut self.k.geraete) {
+                (self.geaendert, self.ziel) = (true, 0);
+            }
+        }
+        let y = c.y + liste.len() as f32 * 38.0 + 8.0;
+        if ui.knopf(id("suchen", 0), r(c.x, y, 170.0, 34.0), tx("Neu suchen", "Search again"), false) {
+            self.kern.neu_suchen();
+        }
+        ui.leise(tx("Für weitere RGB-Geräte OpenRGB starten und dort den SDK-Server einschalten.", "For more RGB devices, start OpenRGB and switch on its SDK server."), r(c.x + 190.0, y, c.b - 190.0, 34.0), 12.5, Lage::Rechts);
+        self.status.geraete = liste;
+        a.y + hoch
+    }
+}
+
+/// Eine Zeile der Geräteliste, auch für das Setup. Ergebnis: Wurde umgeschaltet?
+pub fn geraetezeile(ui: &mut Ui, i: usize, a: R, g: &geraete::Geraet, wahl: &mut std::collections::BTreeMap<String, bool>) -> bool {
+    let rechts = ui.z.breite(g.text(), 12.5, false) + 4.0;
+    ui.leise(g.text(), r(a.x + a.b - rechts, a.y, rechts, a.h), 12.5, Lage::Rechts);
+    let links = r(a.x, a.y, a.b - rechts - 10.0, a.h);
+    let s = ui.skin;
+    let mut an = g.gewaehlt(wahl);
+    let neu = if g.steuerbar() {
+        ui.schalter(id("geraet", i), links, &format!("        {}", g.name), &mut an)
+    } else {
+        ui.leise(&g.name, r(links.x + 86.0, links.y, links.b - 86.0, links.h), 14.0, Lage::Links);
+        false
+    };
+    ui.symbol(g.symbol(), r(links.x + 52.0, links.y, 26.0, links.h), 15.0, if an { s.akzent } else { s.leise });
+    if neu {
+        wahl.insert(g.id.clone(), an);
+    }
+    neu
 }
 
 /// „7“, „730“, „7:30“ oder „07:30“ in Minuten seit Mitternacht.

@@ -58,11 +58,62 @@ extern "system" {
     fn QueryFullProcessImageNameW(h: Handle, flags: u32, name: *mut u16, n: *mut u32) -> i32;
     fn GetLastError() -> u32;
     fn GetLocalTime(t: *mut [u16; 8]);
+    fn GetSystemFirmwareTable(art: u32, tabelle: u32, p: *mut u8, n: u32) -> u32;
+}
+#[link(name = "hid", kind = "raw-dylib")]
+extern "system" {
+    fn HidD_GetAttributes(h: Handle, a: *mut HidKennung) -> u8;
+    fn HidD_GetProductString(h: Handle, p: *mut u16, bytes: u32) -> u8;
+    fn HidD_GetManufacturerString(h: Handle, p: *mut u16, bytes: u32) -> u8;
+    fn HidD_GetPreparsedData(h: Handle, daten: *mut Handle) -> u8;
+    fn HidD_FreePreparsedData(daten: Handle) -> u8;
+    fn HidD_GetFeature(h: Handle, p: *mut u8, n: u32) -> u8;
+    fn HidD_SetFeature(h: Handle, p: *const u8, n: u32) -> u8;
+    fn HidP_GetCaps(daten: Handle, c: *mut [u16; 32]) -> i32;
+    fn HidP_GetValueCaps(art: i32, c: *mut HidWert, n: *mut u16, daten: Handle) -> i32;
+}
+
+#[repr(C)]
+struct HidKennung {
+    groesse: u32,
+    vid: u16,
+    pid: u16,
+    version: u16,
+}
+
+/// HIDP_VALUE_CAPS, soweit gebraucht
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct HidWert {
+    seite: u16,
+    bericht: u8,
+    _alias: u8,
+    _felder: [u16; 2],
+    gruppe: u16,
+    _gruppenseite: u16,
+    _arten: [u8; 6],
+    bits: u16,
+    anzahl: u16,
+    _rest: [u16; 5],
+    _grenzen: [u32; 6],
+    nutzung: u16,
+    _ende: [u16; 7],
+}
+
+/// CM_NOTIFY_FILTER für alle Geräteschnittstellen
+#[repr(C)]
+struct Filter {
+    groesse: u32,
+    flags: u32,
+    art: u32,
+    _frei: u32,
+    _auswahl: [u32; 100],
 }
 #[link(name = "cfgmgr32", kind = "raw-dylib")]
 extern "system" {
     fn CM_Get_Device_Interface_List_SizeW(n: *mut u32, klasse: *const Guid, id: *const u16, flags: u32) -> u32;
     fn CM_Get_Device_Interface_ListW(klasse: *const Guid, id: *const u16, puffer: *mut u16, n: u32, flags: u32) -> u32;
+    fn CM_Register_Notification(f: *const Filter, zusatz: *const c_void, ruf: extern "system" fn(Handle, *const c_void, u32, *const c_void, u32) -> u32, h: *mut Handle) -> u32;
 }
 #[link(name = "winusb", kind = "raw-dylib")]
 extern "system" {
@@ -222,25 +273,130 @@ pub fn ortszeit() -> [u16; 6] {
 
 // ---- Geräte ----
 
-/// Pfad der ersten angeschlossenen Geräteschnittstelle, deren Name den Text enthält.
-fn geraet_finden(klasse: &Guid, teil: &str) -> Option<Vec<u16>> {
+/// Pfade aller angeschlossenen Geräteschnittstellen einer Klasse.
+fn schnittstellen(klasse: &Guid) -> Vec<Vec<u16>> {
     unsafe {
         let mut n = 0;
         if CM_Get_Device_Interface_List_SizeW(&mut n, klasse, null(), 0) != 0 || n <= 1 {
-            return None;
+            return vec![];
         }
         let mut puffer = vec![0u16; n as usize];
         if CM_Get_Device_Interface_ListW(klasse, null(), puffer.as_mut_ptr(), n, 0) != 0 {
-            return None;
+            return vec![];
         }
-        puffer.split(|&c| c == 0).find(|p| String::from_utf16_lossy(p).to_ascii_lowercase().contains(teil)).map(|p| [p, &[0]].concat())
+        puffer.split(|&c| c == 0).filter(|p| !p.is_empty()).map(|p| [p, &[0]].concat()).collect()
+    }
+}
+
+/// Pfad der ersten angeschlossenen Geräteschnittstelle, deren Name den Text enthält.
+fn geraet_finden(klasse: &Guid, teil: &str) -> Option<Vec<u16>> {
+    schnittstellen(klasse).into_iter().find(|p| String::from_utf16_lossy(p).to_ascii_lowercase().contains(teil))
+}
+pub fn angeschlossen(klasse: &Guid, teil: &str) -> bool {
+    geraet_finden(klasse, teil).is_some()
+}
+
+/// Ruft die Funktion auf, sobald ein Gerät dazukommt oder verschwindet; bis zum Ende des Programms.
+pub fn geraetewechsel_melden(f: fn()) {
+    extern "system" fn ruf(_: Handle, f: *const c_void, _: u32, _: *const c_void, _: u32) -> u32 {
+        let f: fn() = unsafe { std::mem::transmute(f) };
+        f();
+        0
+    }
+    const ALLE_KLASSEN: u32 = 1;
+    let filter = Filter { groesse: size_of::<Filter>() as u32, flags: ALLE_KLASSEN, art: 0, _frei: 0, _auswahl: [0; 100] };
+    let mut h = null_mut();
+    unsafe { CM_Register_Notification(&filter, f as *const c_void, ruf, &mut h) };
+}
+
+/// SMBIOS-Tabellen des BIOS, leer, wenn es keine gibt.
+pub fn firmware_tabelle() -> Vec<u8> {
+    let rsmb = u32::from_be_bytes(*b"RSMB");
+    unsafe {
+        let n = GetSystemFirmwareTable(rsmb, 0, null_mut(), 0);
+        let mut p = vec![0u8; n as usize];
+        let n = GetSystemFirmwareTable(rsmb, 0, p.as_mut_ptr(), n) as usize;
+        // Davor stehen acht Bytes mit Version und Länge
+        if n > 8 && n <= p.len() { p[8..n].to_vec() } else { vec![] }
     }
 }
 
 fn oeffnen(pfad: &[u16]) -> Result<Griff, io::Error> {
     const UEBERLAPPEND: u32 = 0x4000_0000;
-    let h = unsafe { CreateFileW(pfad.as_ptr(), 0xC000_0000, 3, null(), 3, UEBERLAPPEND, null_mut()) };
+    oeffnen_mit(pfad, 0xC000_0000, UEBERLAPPEND)
+}
+fn oeffnen_mit(pfad: &[u16], zugriff: u32, flags: u32) -> Result<Griff, io::Error> {
+    let h = unsafe { CreateFileW(pfad.as_ptr(), zugriff, 3, null(), 3, flags, null_mut()) };
     if h == UNGUELTIG { Err(io::Error::last_os_error()) } else { Ok(Griff(h)) }
+}
+
+/// Ein Wert in einem Feature-Bericht, wie ihn das Gerät selbst beschreibt.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HidFeld {
+    pub seite: u16,
+    pub bericht: u8,
+    /// Nutzung der umgebenden Gruppe
+    pub gruppe: u16,
+    pub nutzung: u16,
+    pub bits: u16,
+    pub anzahl: u16,
+}
+
+/// Was Windows über eine HID-Schnittstelle weiß.
+#[derive(Clone, Default, Debug)]
+pub struct HidAngaben {
+    pub pfad: Vec<u16>,
+    pub vid: u16,
+    pub pid: u16,
+    pub hersteller: String,
+    pub produkt: String,
+    pub seite: u16,
+    pub nutzung: u16,
+    /// Längen der Ausgabe- und Feature-Berichte einschließlich ihrer Nummer
+    pub aus: usize,
+    pub merkmal: usize,
+    pub felder: Vec<HidFeld>,
+}
+
+pub fn hid_liste() -> Vec<Vec<u16>> {
+    schnittstellen(&KLASSE_HID)
+}
+
+pub fn hid_angaben(pfad: &[u16]) -> Option<HidAngaben> {
+    // Ohne Lese- und Schreibrecht geöffnet; so geht es auch bei Tastatur und Maus, die Windows für sich beansprucht
+    let datei = oeffnen_mit(pfad, 0, 0).ok()?;
+    let mut a = HidAngaben { pfad: pfad.to_vec(), ..Default::default() };
+    unsafe {
+        let mut k = HidKennung { groesse: size_of::<HidKennung>() as u32, vid: 0, pid: 0, version: 0 };
+        if HidD_GetAttributes(datei.0, &mut k) == 0 {
+            return None;
+        }
+        (a.vid, a.pid) = (k.vid, k.pid);
+        let mut p = [0u16; 127];
+        if HidD_GetProductString(datei.0, p.as_mut_ptr(), 252) != 0 {
+            a.produkt = text(&p);
+        }
+        p = [0; 127];
+        if HidD_GetManufacturerString(datei.0, p.as_mut_ptr(), 252) != 0 {
+            a.hersteller = text(&p);
+        }
+        let mut daten = null_mut();
+        if HidD_GetPreparsedData(datei.0, &mut daten) == 0 {
+            return None;
+        }
+        const OK: i32 = 0x0011_0000;
+        let mut c = [0u16; 32];
+        if HidP_GetCaps(daten, &mut c) == OK {
+            (a.nutzung, a.seite, a.aus, a.merkmal) = (c[0], c[1], c[3] as usize, c[4] as usize);
+            let mut n = c[30];
+            let mut werte = vec![std::mem::zeroed::<HidWert>(); n as usize];
+            if n > 0 && HidP_GetValueCaps(2, werte.as_mut_ptr(), &mut n, daten) == OK {
+                a.felder = werte[..(n as usize).min(werte.len())].iter().map(|w| HidFeld { seite: w.seite, bericht: w.bericht, gruppe: w.gruppe, nutzung: w.nutzung, bits: w.bits, anzahl: w.anzahl }).collect();
+            }
+        }
+        HidD_FreePreparsedData(daten);
+    }
+    Some(a)
 }
 
 /// HID-Gerät mit Zeitgrenzen beim Lesen und Schreiben.
@@ -251,8 +407,19 @@ pub struct Hid {
 impl Hid {
     pub fn neu(teil: &str, bezeichnung: &str) -> Ergebnis<Hid> {
         let pfad = geraet_finden(&KLASSE_HID, teil).ok_or_else(|| tf!("{bezeichnung} ist nicht angeschlossen", "{bezeichnung} is not connected"))?;
-        let datei = oeffnen(&pfad).map_err(|e| tf!("{bezeichnung} lässt sich nicht öffnen ({e})", "{bezeichnung} cannot be opened ({e})"))?;
+        Hid::pfad(&pfad, bezeichnung)
+    }
+    pub fn pfad(pfad: &[u16], bezeichnung: &str) -> Ergebnis<Hid> {
+        let datei = oeffnen(pfad).map_err(|e| tf!("{bezeichnung} lässt sich nicht öffnen ({e})", "{bezeichnung} cannot be opened ({e})"))?;
         Ok(Hid { datei, ereignis: Ereignis::neu(true) })
+    }
+
+    /// Feature-Bericht; das erste Byte ist seine Nummer.
+    pub fn merkmal_holen(&self, p: &mut [u8]) -> Ergebnis<()> {
+        if unsafe { HidD_GetFeature(self.datei.0, p.as_mut_ptr(), p.len() as u32) } != 0 { Ok(()) } else { Err(fehler(tx("USB-Übertragung fehlgeschlagen", "USB transfer failed"))) }
+    }
+    pub fn merkmal_setzen(&self, p: &[u8]) -> Ergebnis<()> {
+        if unsafe { HidD_SetFeature(self.datei.0, p.as_ptr(), p.len() as u32) } != 0 { Ok(()) } else { Err(fehler(tx("USB-Übertragung fehlgeschlagen", "USB transfer failed"))) }
     }
 
     fn auftrag(&self) -> Overlapped {
@@ -350,10 +517,16 @@ pub struct Bios {
 }
 unsafe impl Send for Bios {}
 impl Bios {
+    /// Zum Steuern, nur auf dem Mainboard, an dem das erprobt ist.
     pub fn neu() -> Ergebnis<Bios> {
         if registry_text(HKLM, r"HARDWARE\DESCRIPTION\System\BIOS", "BaseBoardProduct").as_deref() != Some(MAINBOARD) {
             return Err(tf!("Diese Steuerung ist nur für das {MAINBOARD} gedacht", "This control only works with the {MAINBOARD}"));
         }
+        Bios::oeffnen()
+    }
+
+    /// Ohne Prüfung des Mainboards; der Aufrufer darf damit auf fremden Mainboards nur den Lüfterchip lesen.
+    pub fn oeffnen() -> Ergebnis<Bios> {
         let klasse = Guid(0x466747A0, 0x70EC, 0x11DE, [0x8A, 0x39, 0x08, 0x00, 0x20, 0x0C, 0x9A, 0x66]);
         let mut block = null_mut();
         match unsafe { WmiOpenBlock(&klasse, 0x10, &mut block) } {
@@ -388,6 +561,13 @@ impl Drop for Bios {
     fn drop(&mut self) {
         unsafe { WmiCloseBlock(self.block) };
     }
+}
+
+/// Alle Angaben zur HID-Schnittstelle eines Geräts, auf die die Bedingung passt.
+pub fn hid_suchen(kennung: &str, passt: impl Fn(&HidAngaben) -> bool) -> Option<HidAngaben> {
+    let (vid, pid) = kennung.strip_prefix("hid:")?.split_once(':')?;
+    let teil = format!("vid_{vid}&pid_{pid}");
+    hid_liste().iter().filter(|p| String::from_utf16_lossy(p).to_ascii_lowercase().contains(&teil)).filter_map(|p| hid_angaben(p)).find(|a| passt(a))
 }
 
 // ---- Registry und Prozesse ----

@@ -27,10 +27,10 @@
 
 ---
 
-**Frostwave ersetzt L-Connect 3, AI Suite 3 und Armoury Crate auf einem ganz bestimmten PC.** Es merkt, wenn du ein Spiel startest, dreht die Kühlung auf und wird danach wieder leise.
+**Frostwave begann als Ersatz für L-Connect 3, AI Suite 3 und Armoury Crate auf einem einzigen PC. Jetzt erkennt es bei der Installation deine Hardware, und du wählst aus, was es steuert.** Es merkt, wenn du ein Spiel startest, dreht die Kühlung auf und wird danach wieder leise.
 
 > [!IMPORTANT]
-> Frostwave greift direkt auf Hardware zu und ist für die [unten genannten Geräte](#-hardware) gebaut. Mit anderen ist es nicht getestet.
+> Frostwave greift direkt auf Hardware zu. An einem echten PC erprobt sind nur die [als getestet genannten Geräte](#-hardware). Alles andere folgt öffentlicher Dokumentation und braucht deine Rückmeldung.
 
 ## ⚡ Das kann es
 
@@ -52,7 +52,7 @@
     </td>
     <td valign="top">
       <h3>🪶 Wirklich klein</h3>
-      Eine Datei mit 1,5 MB, die ihre Oberfläche selbst zeichnet. Kein Browser, keine Laufzeitumgebung, kein eigener Treiber.
+      Eine Datei mit 1,6 MB, die ihre Oberfläche selbst zeichnet. Kein Browser, keine Laufzeitumgebung, kein eigener Treiber.
     </td>
   </tr>
 </table>
@@ -73,12 +73,16 @@ Samt, Stahl, Synthwave, Nordlicht und mehr. Oder du lädst ein eigenes Bild: Fro
 
 | | Auf dem Entwicklungsrechner |
 |---|---|
-| Installer und Programm zusammen | **1,5 MB** |
+| Installer und Programm zusammen | **1,6 MB** |
 | Fenster öffnen | **rund 0,1 s** |
 | Arbeitsspeicher bei offenem Fenster | **rund 30 MB** |
 | Prozessor bei Farbwelle auf allen Geräten | **unter 2 %** der Gesamtleistung (8 Threads) |
 
 ## 🔧 Hardware
+
+Das Setup sucht nach Mainboard, Lüftersteuerungen, RAM, Tastatur und Maus. Danach schaltest du ein, was Frostwave steuern soll. Ändern kannst du das später auf der Seite System.
+
+### An einem echten PC getestet
 
 | Gerät | Das steuert Frostwave |
 |---|---|
@@ -87,14 +91,31 @@ Samt, Stahl, Synthwave, Nordlicht und mehr. Oder du lädst ein eigenes Bild: Fro
 | **G.Skill-RGB-Arbeitsspeicher** | Licht |
 | **ASUS ROG Azoth** | Licht (Tastenanordnung ISO) |
 
-Auf anderen Mainboards bleibt die Pumpensteuerung aus, denn der Lüfterchip ist bei jedem Modell anders belegt.
+### Nach öffentlicher Dokumentation gebaut, noch nicht getestet
+
+| Gerät | Das steuert Frostwave | Von Anfang an an |
+|---|---|---|
+| **Tastaturen, Mäuse und mehr mit HID LampArray** (dynamische Beleuchtung in Windows), jede Marke | Licht | Ja |
+| **Hunderte RGB-Geräte über [OpenRGB](https://openrgb.org)**, zum Beispiel von Corsair, Razer, Logitech, MSI, Gigabyte, ASRock | Licht, synchron | Ja, solange OpenRGB mit eingeschaltetem SDK-Server läuft |
+| **Corsair Commander Pro**, Obsidian 1000D | Lüfter | Nein |
+| **NZXT Smart Device V2, RGB & Fan Controller** | Lüfter | Nein |
+| **NZXT Kraken X, Z, 2023, Elite** | Pumpe, Lüfter | Nein |
+| **Rund 170 ASUS-Mainboards** (300er, 400er und 500er Reihe) | Nur Prozessortemperatur, falls derselbe Lüfterchip verbaut ist | Ja |
+
+### Das geht nicht
+
+- Lüfter steuern, die an einem anderen Mainboard als dem Crosshair VIII Dark Hero stecken. Der Lüfterchip ist bei jedem Modell anders belegt, und ein falscher Wert könnte eine Pumpe anhalten.
+- Die Prozessortemperatur auf Mainboards anderer Marken lesen. Kühlkurven und Drosselschutz tun dort nichts.
+- Geräte steuern, die nur erkannt werden. Im Setup stehen sie ohne Schalter.
+
+Macht ein Gerät Probleme, schalte es auf der Seite System ab und [melde es](https://github.com/t0m5d1n3r/frostwave/issues). Steuert Windows dieselben Lichter, schalte in den Windows-Einstellungen die dynamische Beleuchtung für das Gerät aus.
 
 ## 📦 Installieren
 
 <img align="right" src="bilder/installer-de.jpg" width="340" alt="Installer von Frostwave">
 
 1. [**Frostwave-Setup.exe**](https://github.com/t0m5d1n3r/frostwave/releases/latest/download/Frostwave-Setup.exe) herunterladen und starten.
-2. Autostart und Verknüpfungen auswählen, dann auf **Installieren** klicken.
+2. Erkannte Geräte prüfen, Autostart und Verknüpfungen auswählen, dann auf **Installieren** klicken.
 3. L-Connect, AI Suite und Armoury Crate beenden oder deinstallieren. Sonst steuern zwei Programme dieselben Geräte.
 
 Frostwave spricht Deutsch und Englisch. Es richtet sich nach Windows; umschalten kannst du im Installer oder auf der Seite System.
@@ -138,7 +159,9 @@ Gebaut wird für `x86_64-pc-windows-gnu`; dafür muss `dlltool.exe` im Suchpfad 
 ## 💙 Quellen
 
 - [OpenRGB](https://openrgb.org): LED-Nummern der ROG Azoth (GPL-2.0-or-later).
+- [Linux-Kernel](https://kernel.org), Treiber corsair-cpro, nzxt-smart2, nzxt-kraken3 und nct6775: Befehle für Lüftersteuerungen und Liste der ASUS-Mainboards (GPL-2.0-or-later).
+- [ArduinoHidForWindows](https://github.com/microsoft/ArduinoHidForWindows): Aufbau der Berichte von HID LampArray (MIT).
 - [tinyuz](https://github.com/sisong/tinyuz): Format der Lüfteranimationen. Der Encoder hier ist eine eigene Umsetzung.
 - Das Funkprotokoll der Lüfter wurde durch Untersuchen der Herstellersoftware ermittelt, damit die Lüfter auch ohne sie laufen. Code oder Dateien der Hersteller sind nicht enthalten.
 
-Frostwave steht unter der [GPL-2.0-or-later](LICENSE). Es ist ein privates Projekt ohne Verbindung zu ASUS, Lian Li oder G.Skill. Alle Marken gehören ihren Inhabern.
+Frostwave steht unter der [GPL-2.0-or-later](LICENSE). Es ist ein privates Projekt ohne Verbindung zu ASUS, Lian Li, G.Skill oder anderen hier genannten Herstellern. Alle Marken gehören ihren Inhabern.

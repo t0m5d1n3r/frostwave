@@ -91,6 +91,8 @@ pub fn name(deutsch: &str) -> &str {
         "Tastatur" => "Keyboard",
         "RAM-LEDs" => "Memory LEDs",
         "Mainboard-LEDs" => "Motherboard LEDs",
+        "RGB-Geräte" => "RGB devices",
+        "Lüftersteuerung" => "Fan controller",
         gleich => gleich,
     }
 }

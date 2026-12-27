@@ -1,8 +1,8 @@
 //! Installation und Deinstallation. Beides steckt im Programm selbst: Heißt die Datei „…Setup….exe“, öffnet sie statt
 //! des Programms diesen Installer. So gibt es nur eine Datei, und sie braucht keinen fremden Setup-Baukasten.
 
-use crate::{konfig::Konfig, skins, sprache::{self, tf, tx, Sprache}, system::{self, weit, Ereignis}, ui::*, zeichen};
-use std::{cell::RefCell, path::{Path, PathBuf}, sync::mpsc::{channel, Receiver}, time::{Duration, Instant}};
+use crate::{geraete::{self, Geraet}, konfig::Konfig, seiten::geraetezeile, skins, sprache::{self, tf, tx, Sprache}, system::{self, weit, Ereignis}, ui::*, zeichen};
+use std::{cell::RefCell, collections::BTreeMap, path::{Path, PathBuf}, sync::mpsc::{channel, Receiver}, time::{Duration, Instant}};
 use windows::{
     core::{w, Interface, BOOL, BSTR, GUID, HSTRING, PCWSTR},
     Win32::{
@@ -18,9 +18,10 @@ const SCHLUESSEL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\F
 const SEITE: &str = env!("CARGO_PKG_REPOSITORY");
 const MELDUNG: u32 = WM_APP + 1;
 const BREITE: f32 = 620.0;
-const HOEHE: f32 = 470.0;
+const HOEHE: f32 = 600.0;
+pub const GROESSE: (usize, usize) = (BREITE as usize, HOEHE as usize);
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Wahl {
     autostart: bool,
     startmenue: bool,
@@ -28,6 +29,8 @@ pub struct Wahl {
     daten_behalten: bool,
     /// Nur gesetzt, wenn sie im Installer umgestellt wurde
     sprache: Option<Sprache>,
+    /// Gewählte und abgewählte Geräte; None, solange nichts erkannt ist
+    geraete: Option<BTreeMap<String, bool>>,
 }
 
 // ---- Orte ----
@@ -59,10 +62,15 @@ fn einstellungen() -> PathBuf {
     daten().join("config.json")
 }
 
-/// Übernimmt die im Installer gewählte Sprache. Unlesbare Einstellungen bleiben, wie sie sind.
-fn sprache_merken(datei: &Path, s: Sprache) {
+/// Übernimmt Sprache und Geräte aus dem Installer. Unlesbare Einstellungen bleiben, wie sie sind.
+fn auswahl_merken(datei: &Path, s: Option<Sprache>, geraete: Option<BTreeMap<String, bool>>) {
+    if s.is_none() && geraete.is_none() {
+        return;
+    }
     if let Ok(mut k) = Konfig::laden(datei) {
-        k.sprache = s;
+        k.sprache = s.unwrap_or(k.sprache);
+        // Gerade nicht angeschlossene Geräte behalten ihre bisherige Wahl
+        k.geraete.extend(geraete.unwrap_or_default());
         let _ = datei.parent().map(std::fs::create_dir_all);
         let _ = k.speichern(datei);
     }
@@ -78,6 +86,7 @@ impl Wahl {
             desktop: da && auf_desktop().exists(),
             daten_behalten: true,
             sprache: None,
+            geraete: None,
         }
     }
 }
@@ -239,9 +248,7 @@ fn installieren(w: Wahl, melden: &dyn Fn(&str)) -> Ergebnis<()> {
             }
             kontext(e, tx("Programmdatei", "Program file"))?;
         }
-        if let Some(s) = w.sprache {
-            sprache_merken(&einstellungen(), s);
-        }
+        auswahl_merken(&einstellungen(), w.sprache, w.geraete.clone());
         if w.autostart {
             kontext(autostart_einrichten(), tx("Autostart", "Autostart"))?;
         } else {
@@ -297,6 +304,8 @@ fn datei_loeschen() {
 // ---- Fenster ----
 
 enum Stand {
+    /// Erkannte Geräte zur Auswahl
+    Geraete,
     Frage,
     Arbeit(String),
     Fertig,
@@ -308,7 +317,9 @@ pub struct Ansicht {
     wahl: Wahl,
     neuer: bool,
     stand: Stand,
-    mainboard: Option<String>,
+    /// None, solange die Erkennung läuft
+    gefunden: Option<Vec<Geraet>>,
+    suchen: bool,
     bilder: Option<(ID2D1Bitmap, ID2D1Bitmap)>,
     los: bool,
     zu: bool,
@@ -317,16 +328,30 @@ pub struct Ansicht {
 
 impl Ansicht {
     fn neu(weg: bool) -> Ansicht {
-        let mainboard = system::registry_text(system::HKLM, r"HARDWARE\DESCRIPTION\System\BIOS", "BaseBoardProduct");
-        Ansicht { weg, wahl: Wahl::neu(), neuer: exe().exists(), stand: Stand::Frage, mainboard, bilder: None, los: false, zu: false, oeffnen: false }
+        let stand = if weg { Stand::Frage } else { Stand::Geraete };
+        Ansicht { weg, wahl: Wahl::neu(), neuer: exe().exists(), stand, gefunden: None, suchen: !weg, bilder: None, los: false, zu: false, oeffnen: false }
+    }
+
+    /// Ergebnis der Erkennung. Was schon einmal gewählt oder in diesem Fenster umgeschaltet wurde, bleibt so.
+    fn eintragen(&mut self, liste: Vec<Geraet>) {
+        let mut wahl = self.wahl.geraete.take().unwrap_or_else(|| Konfig::laden(&einstellungen()).map(|k| k.geraete).unwrap_or_default());
+        for g in liste.iter().filter(|g| g.steuerbar()) {
+            let an = g.gewaehlt(&wahl);
+            wahl.insert(g.id.clone(), an);
+        }
+        (self.wahl.geraete, self.gefunden) = (Some(wahl), Some(liste));
     }
 
     /// Für Bilder der einzelnen Zustände, ohne dass etwas installiert wird.
     pub fn muster(n: usize) -> Ansicht {
-        let mut a = Ansicht::neu(n >= 4);
-        a.wahl = Wahl { autostart: true, startmenue: true, desktop: false, daten_behalten: true, sprache: None };
+        let mut a = Ansicht::neu((4..8).contains(&n));
+        a.wahl = Wahl { autostart: true, startmenue: true, desktop: false, daten_behalten: true, sprache: None, geraete: Some(Default::default()) };
         a.neuer = false;
+        if n == 9 {
+            a.eintragen(geraete::muster());
+        }
         a.stand = match n % 4 {
+            _ if n >= 8 => Stand::Geraete,
             0 => Stand::Frage,
             1 => Stand::Arbeit(tx("Frostwave wird eingerichtet …", "Setting up Frostwave …").into()),
             2 => Stand::Fertig,
@@ -355,7 +380,7 @@ impl Ansicht {
         let zeile = if self.weg { tx("Deinstallation", "Uninstall").into() } else { tf!("Lüfter, Pumpe und Licht in einem Programm  ·  {}", "Fans, pump and lights in one app  ·  {}", env!("CARGO_PKG_VERSION")) };
         ui.leise(&zeile, r(153.0, 90.0, 430.0, 24.0), 14.0, Lage::Links);
 
-        if matches!(self.stand, Stand::Frage) {
+        if matches!(self.stand, Stand::Frage | Stand::Geraete) {
             if let Some(n) = ui.auswahl("sprache", r(BREITE - 36.0 - 92.0, 38.0, 98.0, 32.0), &["DE", "EN"], sprache::englisch() as usize) {
                 let neu = [Sprache::Deutsch, Sprache::Englisch][n];
                 sprache::setzen(neu);
@@ -363,10 +388,40 @@ impl Ansicht {
             }
         }
 
-        let a = r(36.0, 154.0, BREITE - 72.0, 210.0);
+        let a = r(36.0, 154.0, BREITE - 72.0, 346.0);
         ui.karte(a);
+        // Kurze Meldungen stehen in der Mitte der Karte
+        let mitte = a.y + 68.0;
         let zeile = |n: usize| r(a.x + 24.0, a.y + 18.0 + n as f32 * 44.0, a.b - 48.0, 36.0);
         match &self.stand {
+            Stand::Geraete => {
+                ui.fett(tx("Erkannte Geräte", "Detected devices"), r(a.x + 24.0, a.y + 12.0, 300.0, 34.0), 16.0, Lage::Links);
+                if self.gefunden.is_none() {
+                    ui.symbol('\u{E721}', r(a.x, mitte + 30.0, a.b, 48.0), 34.0, s.akzent);
+                    ui.fett(tx("Geräte werden gesucht …", "Looking for devices …"), r(a.x, mitte + 94.0, a.b, 30.0), 16.0, Lage::Mitte);
+                }
+                if let Some(liste) = &self.gefunden {
+                    self.suchen |= ui.knopf(id("suchen", 0), r(a.x + a.b - 24.0 - 120.0, a.y + 13.0, 120.0, 32.0), tx("Neu suchen", "Search again"), false);
+                    const Z: f32 = 35.0;
+                    let f = r(a.x + 20.0, a.y + 56.0, a.b - 40.0, 7.0 * Z);
+                    let hoch = liste.len() as f32 * Z;
+                    ui.scroll = ui.scroll.clamp(0.0, (hoch - f.h).max(0.0));
+                    let (alles, y) = (ui.grenze, f.y - ui.scroll);
+                    ui.grenze = f;
+                    ui.z.ausschnitt(Some(r(f.x - 6.0, f.y, f.b + 12.0, f.h)));
+                    let wahl = self.wahl.geraete.get_or_insert_default();
+                    for (i, g) in liste.iter().enumerate() {
+                        geraetezeile(ui, i, r(f.x + 4.0, y + i as f32 * Z, f.b - 8.0, Z), g, wahl);
+                    }
+                    ui.z.ausschnitt(None);
+                    ui.grenze = alles;
+                    if hoch > f.h {
+                        let l = f.h * f.h / hoch;
+                        ui.z.flaeche(r(a.x + a.b - 10.0, f.y + (f.h - l) * ui.scroll / (hoch - f.h), 4.0, l), 2.0, s.text.mit(0.4));
+                    }
+                    ui.leise(tx("Später jederzeit änderbar: Seite System.", "You can change this any time on the System page."), r(a.x + 24.0, a.y + a.h - 38.0, a.b - 48.0, 26.0), 12.5, Lage::Links);
+                }
+            }
             Stand::Frage if self.weg => {
                 ui.fett(tx("Frostwave von diesem PC entfernen?", "Remove Frostwave from this PC?"), zeile(0), 16.0, Lage::Links);
                 ui.absatz(tx("Lüfter, Pumpe und Beleuchtung laufen danach wieder mit den Einstellungen von Mainboard und Geräten.", "Fans, pump and lighting will then use the settings of the motherboard and devices again."), r(a.x + 24.0, a.y + 58.0, a.b - 48.0, 60.0), 14.0);
@@ -376,25 +431,24 @@ impl Ansicht {
                 ui.schalter(id("wahl", 0), zeile(0), tx("Bei der Anmeldung starten (empfohlen)", "Start when I sign in (recommended)"), &mut self.wahl.autostart);
                 ui.schalter(id("wahl", 1), zeile(1), tx("Eintrag im Startmenü", "Start menu entry"), &mut self.wahl.startmenue);
                 ui.schalter(id("wahl", 2), zeile(2), tx("Verknüpfung auf dem Desktop", "Desktop shortcut"), &mut self.wahl.desktop);
-                let passt = self.mainboard.as_deref() == Some(system::MAINBOARD);
-                let text = match &self.mainboard {
-                    _ if passt => tx("Mainboard erkannt: ROG Crosshair VIII Dark Hero", "Motherboard detected: ROG Crosshair VIII Dark Hero").into(),
-                    Some(m) => tf!("{m}: Die Pumpe wird hier nicht gesteuert.", "{m}: The pump is not controlled here."),
-                    None => tx("Mainboard nicht erkannt: Die Pumpe wird hier nicht gesteuert.", "Motherboard not detected: The pump is not controlled here.").into(),
-                };
-                let y = zeile(3);
-                ui.symbol(if passt { '\u{E73E}' } else { '\u{E7BA}' }, r(y.x, y.y, 22.0, y.h), 15.0, s.akzent);
-                ui.leise(&text, r(y.x + 30.0, y.y, y.b - 30.0, y.h), 13.0, Lage::Links);
+                if self.gefunden.is_some() {
+                    let wahl = self.wahl.geraete.clone().unwrap_or_default();
+                    let steuerbar = || self.gefunden.iter().flatten().filter(|g| g.steuerbar());
+                    let (an, alle) = (steuerbar().filter(|g| g.gewaehlt(&wahl)).count(), steuerbar().count());
+                    let y = zeile(3);
+                    ui.symbol('\u{E73E}', r(y.x + 6.0, y.y, 26.0, y.h), 15.0, s.akzent);
+                    ui.leise(&tf!("{an} von {alle} steuerbaren Geräten ausgewählt", "{an} of {alle} controllable devices selected"), r(y.x + 54.0, y.y, y.b - 54.0, y.h), 13.5, Lage::Links);
+                }
             }
             Stand::Arbeit(text) => {
-                ui.symbol('\u{E895}', r(a.x, a.y + 46.0, a.b, 48.0), 34.0, s.akzent);
-                ui.fett(text, r(a.x, a.y + 110.0, a.b, 30.0), 16.0, Lage::Mitte);
+                ui.symbol('\u{E895}', r(a.x, mitte + 46.0, a.b, 48.0), 34.0, s.akzent);
+                ui.fett(text, r(a.x, mitte + 110.0, a.b, 30.0), 16.0, Lage::Mitte);
             }
             Stand::Fertig => {
-                ui.symbol('\u{E930}', r(a.x, a.y + 34.0, a.b, 48.0), 38.0, s.akzent);
-                ui.fett(if self.weg { tx("Frostwave ist entfernt.", "Frostwave has been removed.") } else { tx("Fertig. Frostwave läuft.", "Done. Frostwave is running.") }, r(a.x, a.y + 98.0, a.b, 30.0), 18.0, Lage::Mitte);
+                ui.symbol('\u{E930}', r(a.x, mitte + 34.0, a.b, 48.0), 38.0, s.akzent);
+                ui.fett(if self.weg { tx("Frostwave ist entfernt.", "Frostwave has been removed.") } else { tx("Fertig. Frostwave läuft.", "Done. Frostwave is running.") }, r(a.x, mitte + 98.0, a.b, 30.0), 18.0, Lage::Mitte);
                 let text = if self.weg { tx("Danke fürs Ausprobieren.", "Thanks for trying it out.") } else { tx("Du findest es als Symbol neben der Uhr.", "You will find its icon next to the clock.") };
-                ui.leise(text, r(a.x, a.y + 132.0, a.b, 26.0), 14.0, Lage::Mitte);
+                ui.leise(text, r(a.x, mitte + 132.0, a.b, 26.0), 14.0, Lage::Mitte);
             }
             Stand::Fehler(text) => {
                 ui.fett(tx("Das hat nicht geklappt", "That did not work"), zeile(0), 16.0, Lage::Links);
@@ -402,17 +456,24 @@ impl Ansicht {
             }
         }
 
-        let rechts = r(BREITE - 36.0 - 190.0, 396.0, 190.0, 42.0);
-        let links = r(rechts.x - 142.0, 396.0, 130.0, 42.0);
+        let rechts = r(BREITE - 36.0 - 190.0, HOEHE - 70.0, 190.0, 42.0);
+        let links = r(rechts.x - 142.0, HOEHE - 70.0, 130.0, 42.0);
         match &self.stand {
+            Stand::Geraete => {
+                self.zu |= ui.knopf(id("zu", 0), links, tx("Abbrechen", "Cancel"), false);
+                if ui.knopf(id("weiter", 0), rechts, tx("Weiter", "Next"), true) {
+                    self.stand = Stand::Frage;
+                }
+            }
+            Stand::Frage if !self.weg => {
+                if ui.knopf(id("zurueck", 0), links, tx("Zurück", "Back"), false) {
+                    self.stand = Stand::Geraete;
+                }
+                self.los |= ui.knopf(id("los", 0), rechts, if self.neuer { tx("Aktualisieren", "Update") } else { tx("Installieren", "Install") }, true);
+            }
             Stand::Frage | Stand::Fehler(_) => {
                 self.zu |= ui.knopf(id("zu", 0), links, tx("Abbrechen", "Cancel"), false);
-                let text = match (&self.stand, self.weg, self.neuer) {
-                    (Stand::Fehler(_), ..) => tx("Noch einmal versuchen", "Try again"),
-                    (_, true, _) => tx("Entfernen", "Remove"),
-                    (_, _, true) => tx("Aktualisieren", "Update"),
-                    _ => tx("Installieren", "Install"),
-                };
+                let text = if matches!(self.stand, Stand::Fehler(_)) { tx("Noch einmal versuchen", "Try again") } else { tx("Entfernen", "Remove") };
                 self.los |= ui.knopf(id("los", 0), rechts, text, true);
             }
             Stand::Fertig if self.weg => self.zu |= ui.knopf(id("zu", 0), rechts, tx("Schließen", "Close"), true),
@@ -438,6 +499,7 @@ struct Fenster {
     dpi: f32,
     heiss: u64,
     post: Option<Receiver<Nachricht>>,
+    suche: Option<Receiver<Vec<Geraet>>>,
 }
 
 thread_local! {
@@ -475,6 +537,9 @@ impl Fenster {
         if std::mem::take(&mut self.ansicht.los) {
             self.arbeiten();
         }
+        if std::mem::take(&mut self.ansicht.suchen) {
+            self.suchen();
+        }
         if std::mem::take(&mut self.ansicht.oeffnen) {
             // Frostwave selbst öffnet das Fenster; dafür muss es nach vorn dürfen
             let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
@@ -486,11 +551,23 @@ impl Fenster {
         }
     }
 
+    /// Sucht neben der Bedienung her; manche Geräte antworten langsam.
+    fn suchen(&mut self) {
+        let (sender, suche) = channel();
+        (self.suche, self.ansicht.gefunden) = (Some(suche), None);
+        let h = self.hwnd.0 as isize;
+        std::thread::spawn(move || {
+            let _ = sender.send(geraete::alle());
+            let _ = unsafe { PostMessageW(Some(HWND(h as _)), MELDUNG, WPARAM(0), LPARAM(0)) };
+        });
+        unsafe { drop(InvalidateRect(Some(self.hwnd), None, false)) };
+    }
+
     fn arbeiten(&mut self) {
         let (sender, post) = channel();
         self.post = Some(post);
         self.ansicht.stand = Stand::Arbeit(tx("Einen Moment …", "One moment …").into());
-        let (h, weg, wahl) = (self.hwnd.0 as isize, self.ansicht.weg, self.ansicht.wahl);
+        let (h, weg, wahl) = (self.hwnd.0 as isize, self.ansicht.weg, self.ansicht.wahl.clone());
         std::thread::spawn(move || {
             let senden = |n| {
                 let _ = sender.send(n);
@@ -544,6 +621,10 @@ unsafe extern "system" fn fenster_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 f.zeichnen();
             });
         }
+        WM_MOUSEWHEEL => {
+            mit(|f| f.ui.scroll = (f.ui.scroll - (wp.0 >> 16) as i16 as f32 * 0.6).max(0.0));
+            neu();
+        }
         WM_KEYDOWN => match wp.0 as u16 {
             taste::ESC => drop(PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0))),
             t @ (taste::TAB | taste::ENTER | taste::LEER) => drop(mit(|f| {
@@ -568,6 +649,10 @@ unsafe extern "system" fn fenster_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         }
         MELDUNG => {
             mit(|f| {
+                if let Some(liste) = f.suche.as_ref().and_then(|s| s.try_recv().ok()) {
+                    f.suche = None;
+                    f.ansicht.eintragen(liste);
+                }
                 while let Some(n) = f.post.as_ref().and_then(|p| p.try_recv().ok()) {
                     f.ansicht.stand = match n {
                         Nachricht::Schritt(t) => Stand::Arbeit(t),
@@ -636,7 +721,7 @@ unsafe fn fenster_zeigen(weg: bool) -> windows::core::Result<()> {
     let mut c = RECT::default();
     let _ = GetClientRect(hwnd, &mut c);
     let z = Zeichner::neu(Some(hwnd), c.right as u32, c.bottom as u32, dpi as f32)?;
-    let mut f = Fenster { hwnd, ui: Ui::neu(z, skin), ansicht: Ansicht::neu(weg), dpi: dpi as f32, heiss: 0, post: None };
+    let mut f = Fenster { hwnd, ui: Ui::neu(z, skin), ansicht: Ansicht::neu(weg), dpi: dpi as f32, heiss: 0, post: None, suche: None };
     f.zeichnen();
     FENSTER.with(|x| *x.borrow_mut() = Some(f));
     let _ = ShowWindow(hwnd, SW_SHOW);
@@ -657,15 +742,21 @@ mod tests {
     fn sprache_aendert_sonst_nichts() {
         let ordner = std::env::temp_dir().join(format!("frostwave-sprache-{}", std::process::id()));
         let datei = ordner.join("config.json");
-        sprache_merken(&datei, Sprache::Englisch); // Neuinstallation: noch keine Datei da
+        auswahl_merken(&datei, Some(Sprache::Englisch), None); // Neuinstallation: noch keine Datei da
         let mut k = Konfig::laden(&datei).unwrap();
         assert_eq!(k, Konfig { sprache: Sprache::Englisch, ..Default::default() });
         k.pumpe_prozent = 25;
         k.speichern(&datei).unwrap();
-        sprache_merken(&datei, Sprache::Deutsch);
+        auswahl_merken(&datei, Some(Sprache::Deutsch), None);
         assert_eq!(Konfig::laden(&datei).unwrap(), Konfig { sprache: Sprache::Deutsch, ..k });
+        let wahl = |id: &str, an| Some(BTreeMap::from([(id.to_string(), an)]));
+        auswahl_merken(&datei, None, wahl("ram", false));
+        auswahl_merken(&datei, None, wahl("aura", true));
+        auswahl_merken(&datei, None, None);
+        let k = Konfig::laden(&datei).unwrap();
+        assert!(k.sprache == Sprache::Deutsch && k.pumpe_prozent == 25 && k.geraete == BTreeMap::from([("aura".into(), true), ("ram".into(), false)]));
         std::fs::write(&datei, "kaputt").unwrap();
-        sprache_merken(&datei, Sprache::Englisch);
+        auswahl_merken(&datei, Some(Sprache::Englisch), None);
         assert_eq!(std::fs::read_to_string(&datei).unwrap(), "kaputt");
         std::fs::remove_dir_all(ordner).unwrap();
     }
