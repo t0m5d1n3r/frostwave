@@ -46,9 +46,15 @@ Lüfter, Mainboard, RAM und Tastatur zeigen synchron denselben Effekt. 22 Effekt
 
 <p align="center"><img src="bilder/licht.svg" width="100%" alt="Animation: Eine Farbwelle läuft durch Lüfter, RAM und Tastatur"></p>
 
+### Bringt dein Bild auf die Tastatur
+
+Das Display der ROG Azoth zeigt laufend Temperaturen und Auslastung, die Uhrzeit, den Akkustand oder eine Animation. Wähle eine von sechs oder lade ein eigenes GIF oder Bild. Du siehst es, bevor du es überträgst.
+
+<p align="center"><img src="bilder/tastatur-de.webp" width="100%" alt="Animation: die Seite Tastatur mit laufender Vorschau von sechs Animationen und einem Feld zum Laden eines GIFs"></p>
+
 ### Sieht aus, wie du willst
 
-Wähle einen von zehn Skins oder lade ein eigenes Bild. Frostwave schneidet es zu, sucht passende Farben aus und hält die Schrift lesbar.
+Wähle einen von zehn Skins, neu dabei sind Hologramm, Neo-City und Reaktor. Oder lade ein eigenes Bild: Frostwave schneidet es zu, sucht passende Farben aus und hält die Schrift lesbar.
 
 <p align="center"><img src="bilder/skins-de.webp" width="100%" alt="Animation: Frostwave wechselt durch seine zehn Skins"></p>
 
@@ -78,7 +84,7 @@ Wähle einen von zehn Skins oder lade ein eigenes Bild. Frostwave schneidet es z
 | ✅ | ASUS ROG Crosshair VIII Dark Hero | Pumpe, Temperatur | Mainboard, 2 RGB- und 2 ARGB-Anschlüsse | Ja |
 | ✅ | Lian-Li-Funklüfter der CL-Reihe | Lüfter | Ja | Ja |
 | ✅ | G.Skill-RGB-RAM auf diesem Mainboard | – | Ja | Ja |
-| ✅ | ASUS ROG Azoth, Tastenanordnung ISO | – | Ja | Ja |
+| ✅ | ASUS ROG Azoth, Tastenanordnung ISO, über den Funkempfänger | – | Ja, dazu das Display | Ja |
 | 🧪 | Jede Marke mit [HID LampArray](https://learn.microsoft.com/windows-hardware/design/component-guidelines/dynamic-lighting-devices) (dynamische Beleuchtung in Windows) | – | Ja | Ja |
 | 🧪 | [Von OpenRGB unterstützte Geräte](https://openrgb.org/devices.html), etwa viele von Corsair, Razer, Logitech, MSI und Gigabyte | – | Solange OpenRGB mit eingeschaltetem SDK-Server läuft | Ja |
 | 🧪 | Corsair Commander Pro, Obsidian 1000D | Lüfter | – | Nein |
@@ -91,14 +97,15 @@ Wähle einen von zehn Skins oder lade ein eigenes Bild. Frostwave schneidet es z
 - Lüfter an anderen Mainboards lassen sich nicht steuern. Der Lüfterchip ist bei jedem Modell anders belegt, und ein falscher Wert könnte eine Pumpe anhalten.
 - Ohne Prozessortemperatur tun Kühlkurven und Drosselschutz nichts. Das betrifft alle Mainboards, die oben nicht genannt sind.
 - Geräte ohne Schalter werden nur erkannt, nicht gesteuert.
+- Im Display der Azoth ist Platz für eine Animation, in 16 Graustufen. Längere GIFs werden auf 36 Bilder gekürzt. Getestet ist die Übertragung einer mitgelieferten Animation; eigene GIFs nehmen denselben Weg, wurden aber noch nicht an einer echten Tastatur ausprobiert.
 
 ## Absichtlich klein
 
 | Gemessen auf dem Entwicklungs-PC | |
 |---|---|
-| Installer und Programm in einer Datei | **1,6 MB** |
-| Fenster öffnen | **etwa 0,1 s** |
-| Arbeitsspeicher mit offenem Fenster | **etwa 40 MB** |
+| Installer und Programm in einer Datei | **1,8 MB** |
+| Fenster öffnen | **0,2 bis 0,4 s**, bei Neo-City etwa 1 s |
+| Arbeitsspeicher mit offenem Fenster | **etwa 55 MB** |
 | Prozessor bei einer Welle auf allen Geräten während eines Spiels | **etwa 1 %** der Gesamtleistung (8 Threads) |
 
 ## Fragen und Antworten
@@ -124,6 +131,14 @@ Frostwave erkennt es, kann es aber nicht steuern. Ist es ein RGB-Gerät, install
 <br>
 
 Wahrscheinlich steuert noch ein anderes Programm mit. Beende die Software des Herstellers und schalte in den Windows-Einstellungen unter Personalisierung → Dynamische Beleuchtung das Gerät aus.
+
+</details>
+
+<details>
+<summary><b>Das Display der Tastatur bleibt nach einer Übertragung schwarz</b></summary>
+<br>
+
+Wahrscheinlich wurde die Übertragung unterbrochen. Schalte die Tastatur aus und wieder ein und übertrage noch einmal. Hilft das nicht, wähle auf der Seite Tastatur **Werksanimation**. Lass die Tastatur während der etwa 15 Sekunden eingeschaltet.
 
 </details>
 
@@ -167,6 +182,7 @@ Das Projekt nutzt das Ziel `x86_64-pc-windows-gnu`, dafür muss `dlltool.exe` im
 ## Quellen
 
 - [OpenRGB](https://openrgb.org): LED-Nummern der ROG Azoth, SDK-Protokoll
+- [rog-azoth-oled](https://github.com/awesomehy/rog-azoth-oled), rog-azoth-control und azoth-nn: Befehle für das Display der ROG Azoth
 - [Linux-Kernel](https://kernel.org): Befehle aus corsair-cpro, nzxt-smart2, nzxt-kraken3 und nct6775
 - [ArduinoHidForWindows](https://github.com/microsoft/ArduinoHidForWindows): Aufbau der Berichte von HID LampArray
 - [tinyuz](https://github.com/sisong/tinyuz): Format der Lüfteranimationen; der Encoder hier ist eine eigene Umsetzung

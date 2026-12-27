@@ -2,14 +2,18 @@
 #![windows_subsystem = "windows"]
 #![allow(dropping_copy_types)] // drop() steht hier für: Das Ergebnis ist bewusst egal
 
+mod anzeige;
 mod bild;
+mod cyber;
 mod drossel;
 mod effekte;
 mod einrichten;
+mod film;
 mod geraete;
 mod kern;
 mod konfig;
 mod lamparray;
+mod leinwand;
 mod luefter;
 mod material;
 mod netz;
@@ -53,6 +57,7 @@ const T_SYMBOL: usize = 1;
 const T_STATUS: usize = 2;
 const T_VORSCHAU: usize = 3;
 const T_ANWENDEN: usize = 4;
+const T_FILM: usize = 5;
 
 struct App {
     kern: Arc<Kern>,
@@ -431,6 +436,7 @@ fn fenster_oeffnen() {
         }
         SetTimer(Some(hwnd), T_STATUS, 1000, None);
         SetTimer(Some(hwnd), T_VORSCHAU, 50, None);
+        SetTimer(Some(hwnd), T_FILM, 60, None);
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
     }
@@ -508,6 +514,13 @@ impl Fenster {
         self.ansicht.vergessen();
         if let Ok(z) = Zeichner::neu(Some(self.hwnd), b, h, self.dpi) {
             self.ui.z = z;
+            self.neu_zeichnen();
+        }
+    }
+
+    /// Animation für das Display der Tastatur; nur solange jemand hinschaut
+    fn filmvorschau(&mut self) {
+        if !self.zieht && unsafe { GetForegroundWindow() } == self.hwnd && !unsafe { IsIconic(self.hwnd).as_bool() } && self.ansicht.filmvorschau() {
             self.neu_zeichnen();
         }
     }
@@ -610,6 +623,7 @@ unsafe extern "system" fn fenster_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         }),
         WM_TIMER => match wp.0 {
             T_VORSCHAU => f(&mut |f| f.vorschau()),
+            T_FILM => f(&mut |f| f.filmvorschau()),
             T_ANWENDEN => {
                 let _ = KillTimer(Some(h), T_ANWENDEN);
                 mit(|a| a.fensterwerte_anwenden());
@@ -632,6 +646,19 @@ unsafe extern "system" fn fenster_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
 /// Öffnet den gewünschten Dialog. Währenddessen darf das Programm nicht ausgeliehen sein, denn er verarbeitet Nachrichten.
 unsafe fn auftrag(h: HWND) {
     let Some(Some(auftrag)) = mit(|a| a.fenster.as_mut().and_then(|f| f.ansicht.auftrag.take())) else { return };
+    if auftrag == Auftrag::Uebertragen {
+        let frage = tx("Die Animation wird in den Bildspeicher der Tastatur übertragen und ersetzt das eigene Bild, das dort liegt.\n\nDas dauert etwa 20 Sekunden. Lass die Tastatur so lange eingeschaltet. Das synchrone Licht der Tastatur pausiert dabei. Bricht die Übertragung ab, kann das Display schwarz bleiben, bis du die Tastatur aus- und wieder einschaltest.\n\nJetzt übertragen?", "The animation is sent to the picture memory of the keyboard and replaces the custom picture stored there.\n\nThis takes about 20 seconds. Keep the keyboard switched on. Its synced lighting pauses meanwhile. If the transfer is interrupted, the display may stay black until you switch the keyboard off and on again.\n\nTransfer now?");
+        if MessageBoxW(Some(h), &HSTRING::from(frage), w!("Frostwave"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES {
+            mit(|a| {
+                if let Some(f) = a.fenster.as_mut() {
+                    f.ansicht.film_uebertragen();
+                    f.neu_zeichnen();
+                }
+                a.fensterwerte_anwenden();
+            });
+        }
+        return;
+    }
     if auftrag == Auftrag::Protokoll {
         if let Some(datei) = mit(|a| a.kern.logdatei()) {
             let parameter = weit(&format!("\"{}\"", datei.display()));
@@ -644,6 +671,18 @@ unsafe fn auftrag(h: HWND) {
         mit(|a| a.kern.log(&tf!("Hinweis Netzlaufwerke nicht verbunden: {}", "Note Network drives not connected: {}", getrennt.join(", "))));
     }
     let Some(pfad) = datei_waehlen(h, auftrag) else { return };
+    if auftrag == Auftrag::Film {
+        let meldung = mit(|a| {
+            let f = a.fenster.as_mut()?;
+            let e = f.ansicht.film_laden(&PathBuf::from(&pfad)).err();
+            f.neu_zeichnen();
+            e
+        });
+        if let Some(Some(e)) = meldung {
+            MessageBoxW(Some(h), &HSTRING::from(e), w!("Frostwave"), MB_ICONWARNING);
+        }
+        return;
+    }
     if auftrag == Auftrag::Bild {
         let meldung = mit(|a| {
             let ziel = a.kern.bilddatei();
@@ -680,11 +719,13 @@ unsafe fn auftrag(h: HWND) {
 
 unsafe fn datei_waehlen(h: HWND, art: Auftrag) -> Option<String> {
     let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-    let art_name = HSTRING::from(if art == Auftrag::Bild { tx("Bilder", "Pictures") } else { tx("Programme", "Programs") });
+    let art_name = HSTRING::from(if matches!(art, Auftrag::Bild | Auftrag::Film) { tx("Bilder", "Pictures") } else { tx("Programme", "Programs") });
     let waehlen = || -> windows::core::Result<String> {
         let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
         if art == Auftrag::Ordner {
             d.SetOptions(d.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
+        } else if art == Auftrag::Film {
+            d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(art_name.as_ptr()), pszSpec: w!("*.gif;*.png;*.jpg;*.jpeg;*.bmp;*.webp") }])?;
         } else if art == Auftrag::Bild {
             d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(art_name.as_ptr()), pszSpec: w!("*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.gif;*.tif;*.tiff;*.heic;*.avif") }])?;
         } else {
@@ -718,6 +759,13 @@ fn bild_ausgeben(datei: &str, seite: usize, skin: usize, hoehe: usize, einzeln: 
         return bmp_schreiben(datei, gb, gh, e);
     }
     let (b, h) = (1164usize, hoehe);
+    let zahl = |name: &str| std::env::args().skip_while(|x| x != name).nth(1).and_then(|n| n.parse::<f32>().ok());
+    // Nur der Hintergrund, auf Wunsch größer
+    if let Some(m) = zahl("--nackt") {
+        let (b, h) = ((b as f32 * m) as usize, (h as f32 * m) as usize);
+        let p = skins::hintergrund(skins::skin(skin), b, h, m);
+        return bmp_schreiben(datei, b, h, Ok(p.iter().flat_map(|p| p.to_le_bytes()).collect()));
+    }
     // Eigener Ordner je Aufruf, damit mehrere gleichzeitig laufen können
     let ordner = std::env::temp_dir().join(format!("frostwave-bild-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&ordner);
@@ -737,12 +785,20 @@ fn bild_ausgeben(datei: &str, seite: usize, skin: usize, hoehe: usize, einzeln: 
             a.status.gruppen = vec![("01:0a".into(), 3, vec![812, 805, 799]), ("02:0b".into(), 3, vec![801, 808, 811])];
             (a.status.cpu, a.status.pumpe_upm, a.status.pumpe_soll, a.status.luefter_soll) = (Some(47), Some(1523), 25, 800);
             a.status.geraete = geraete::muster();
+            (a.status.anzeige, a.status.akku, a.k.anzeige.werte) = (vec![(0, Some(47)), (3, Some(52))], Some(82), vec![0, 3]);
             if std::env::args().any(|x| x == "--fremd") {
                 // So sieht es auf einem PC ohne die Geräte des Entwicklers aus
                 a.status.geraete.retain(|g| g.id.contains(':'));
                 a.status.gruppen = vec![("hid:1b1c:0c10:0".into(), 1, vec![912]), ("hid:1b1c:0c10:1".into(), 1, vec![905])];
                 (a.status.cpu, a.status.pumpe_upm) = (None, None);
             }
+            if std::env::args().any(|x| x == "--film") {
+                a.k.anzeige.inhalt = konfig::Inhalt::Eigene;
+            }
+            if let Some(g) = std::env::args().skip_while(|x| x != "--gif").nth(1) {
+                a.film_laden(&PathBuf::from(g)).unwrap_or_else(|e| drop(std::fs::write(format!("{datei}.fehler.txt"), e)));
+            }
+            a.standzeit = zahl("--zeit");
             a.k.spielwerte.insert(tx("beispiel.exe", "example.exe").into(), Spielwerte { upm: 1000, pumpe: 50 });
             a.verlauf = (0..720).map(|i| {
                 let last = if (250..520).contains(&i) { 1.0 } else { 0.0 };

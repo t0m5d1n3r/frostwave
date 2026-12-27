@@ -1,10 +1,11 @@
-//! Inhalt des Fensters: Navigation, Kopf und die fünf Seiten.
+//! Inhalt des Fensters: Navigation, Kopf und die Seiten.
 
 use crate::{
-    bild,
+    anzeige, bild,
     effekte::{self, Animation, Farbe, LEDS_JE_LUEFTER},
+    film::{self, Film},
     geraete::{self, Weg},
-    kern::{Kern, Messung, Status},
+    kern::{Filmstand, Kern, Messung, Status},
     konfig::*,
     luefter::{MAX_UPM, MIN_PUMPE, MIN_UPM},
     ram, skins::{self, Ton, NAV, SKINS},
@@ -25,9 +26,13 @@ pub enum Auftrag {
     Spielwerte,
     Protokoll,
     Bild,
+    /// GIF oder Bild für das Display der Tastatur wählen
+    Film,
+    Uebertragen,
 }
 
-const SEITEN: [(&str, char); 5] = [("Übersicht", '\u{E80F}'), ("Kühlung", '\u{E9CA}'), ("Licht", '\u{E793}'), ("Spiele", '\u{E7FC}'), ("System", '\u{E713}')];
+/// Die letzte Seite gibt es nur mit einer Tastatur, die ein Display hat
+const SEITEN: [(&str, char); 6] = [("Übersicht", '\u{E80F}'), ("Kühlung", '\u{E9CA}'), ("Licht", '\u{E793}'), ("Spiele", '\u{E7FC}'), ("System", '\u{E713}'), ("Tastatur", '\u{E765}')];
 pub const PROFILE: [(Profil, &str); 4] = [(Profil::Automatik, "Automatik"), (Profil::Leise, "Leise"), (Profil::Leistung, "Leistung"), (Profil::Manuell, "Manuell")];
 
 pub struct Ansicht {
@@ -46,6 +51,14 @@ pub struct Ansicht {
     pub vorschau: Option<(R, Animation, bool)>,
     vorschau_fuer: Option<(Licht, usize)>,
     hintergrund: Option<(ID2D1Bitmap, usize, u32, u32)>,
+    /// Beginn der Vorschau für das Display der Tastatur, und für Prüfbilder eine feste Zeit
+    offen_seit: std::time::Instant,
+    pub standzeit: Option<f32>,
+    /// Animationen für das Display: die mitgelieferten, dahinter eine eigene Datei
+    filme: Vec<(String, Film)>,
+    filmbilder: Vec<ID2D1Bitmap>,
+    film: usize,
+    film_quelle: Option<std::path::PathBuf>,
     /// Programmzeichen in den Farben des Skins
     logo: Option<(ID2D1Bitmap, usize)>,
     kacheln: Vec<ID2D1Bitmap>,
@@ -85,7 +98,7 @@ impl Ansicht {
         skins::eigenen_bauen(&k);
         Ansicht {
             k, status: kern.status(), verlauf: kern.verlauf(), kern, geaendert: false, seite: 0, auftrag: None, ziel: 0,
-            farbe: 0, farbton: None, vorschau: None, vorschau_fuer: None, hintergrund: None, logo: None, kacheln: vec![], kachelbilder: Default::default(), kacheln_laufen: false, inhalt_hoehe: 0.0, warnung_bild: false, pixel: (0, 0),
+            farbe: 0, farbton: None, vorschau: None, vorschau_fuer: None, hintergrund: None, standzeit: None, filme: vec![], filmbilder: vec![], film: 0, film_quelle: None, offen_seit: std::time::Instant::now(), logo: None, kacheln: vec![], kachelbilder: Default::default(), kacheln_laufen: false, inhalt_hoehe: 0.0, warnung_bild: false, pixel: (0, 0),
         }
     }
 
@@ -102,8 +115,38 @@ impl Ansicht {
         Ok(())
     }
 
+    /// Legt eine Datei hinter die mitgelieferten Animationen und wählt sie aus.
+    pub fn film_laden(&mut self, datei: &std::path::Path) -> Result<(), String> {
+        let f = bild::filmbilder(datei, self.k.anzeige.fuellen)?;
+        self.filme_bereit();
+        self.filme.truncate(film::namen().len());
+        self.filme.push((datei.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned()), f));
+        (self.film, self.film_quelle) = (self.filme.len() - 1, Some(datei.to_path_buf()));
+        Ok(())
+    }
+    fn filme_bereit(&mut self) {
+        if !self.filme.is_empty() {
+            return;
+        }
+        self.filme = film::namen().iter().map(|n| n.to_string()).zip(film::eigene()).collect();
+        // Zuletzt übertragen: eine mitgelieferte oder die eigene Datei von damals
+        if let Some(f) = std::fs::read(self.kern.filmdatei()).ok().and_then(|d| Film::aus_daten(&d)) {
+            self.film = self.filme.iter().position(|x| x.1 == f).unwrap_or_else(|| {
+                self.filme.push((self.k.anzeige.film.clone(), f));
+                self.filme.len() - 1
+            });
+        }
+    }
+    pub fn film_uebertragen(&mut self) {
+        let Some((name, f)) = self.filme.get(self.film) else { return };
+        (self.k.anzeige.film, self.k.anzeige.inhalt, self.geaendert) = (name.clone(), Inhalt::Eigene, true);
+        self.kern.film_senden(f.daten());
+        self.status.film = Filmstand::Laeuft(0.0);
+    }
+
     /// Gibt alles frei, was an die Zeichenfläche gebunden ist.
     pub fn vergessen(&mut self) {
+        self.filmbilder.clear();
         (self.hintergrund, self.kacheln, self.vorschau) = (None, vec![], None);
         (self.kachelbilder, self.kacheln_laufen) = (Default::default(), false);
         (self.vorschau_fuer, self.logo) = (None, None);
@@ -127,7 +170,7 @@ impl Ansicht {
             let eigenes = (self.k.skin == skins::EIGENER).then(|| bild::hintergrund(&self.kern.bilddatei(), self.k.bild_einpassung, pixel, (NAV * massstab) as u32)).flatten();
             self.warnung_bild = self.k.skin == skins::EIGENER && eigenes.is_none();
             let p = eigenes.unwrap_or_else(|| skins::hintergrund(ui.skin, pixel.0 as usize, pixel.1 as usize, massstab));
-            let glas = (self.k.skin != skins::EIGENER).then(|| skins::milchglas(&p, pixel.0 as usize, pixel.1 as usize, massstab, ui.skin.karte));
+            let glas = (self.k.skin != skins::EIGENER && !ui.skin.eckig()).then(|| skins::milchglas(&p, pixel.0 as usize, pixel.1 as usize, massstab, ui.skin.karte));
             ui.z.milch_setzen(glas.as_deref(), pixel, massstab);
             ui.z.schatten_setzen(ui.skin.radius, ui.skin.hell);
             if self.logo.as_ref().is_none_or(|l| l.1 != self.k.skin) {
@@ -156,6 +199,7 @@ impl Ansicht {
             1 => self.kuehlung(ui, a),
             2 => self.licht(ui, a),
             3 => self.spiele(ui, a),
+            5 => self.tastatur(ui, a),
             _ => self.system(ui, a),
         };
         self.inhalt_hoehe = unten - a.y + 26.0;
@@ -168,24 +212,33 @@ impl Ansicht {
         ui.beenden();
     }
 
+    /// Läuft gerade die Vorschau für das Display der Tastatur?
+    pub fn filmvorschau(&self) -> bool {
+        self.seite == 5 && self.k.anzeige.steuern && self.k.anzeige.inhalt == Inhalt::Eigene
+    }
+
     fn navigation(&mut self, ui: &mut Ui) {
         let s = ui.skin;
+        let tastatur = self.status.geraete.iter().any(|g| g.id == geraete::AZOTH && g.gewaehlt(&self.k.geraete));
+        if self.seite == 5 && !tastatur && !self.status.geraete.is_empty() {
+            self.seite_waehlen(ui, 0);
+        }
+        let zeile = if tastatur { 42.0 } else { 46.0 };
         // Hinter den Einträgen etwas beruhigen, damit sie auf jedem Material lesbar bleiben
         if s.hell {
             ui.z.verlauf(r(0.0, 0.0, NAV, 345.0), 0.0, &[Ton(1.0, 1.0, 1.0, 0.45), Ton(1.0, 1.0, 1.0, 0.0)], true);
         } else {
-            let dicht = if self.k.skin == skins::EIGENER { 0.62 } else { 0.34 };
-            // Leder, Domina und Latex haben am Rand der Spalte eine Naht, eine Leiste oder einen Reißverschluss
-            let breit = if (2..=4).contains(&self.k.skin) { NAV - 10.0 } else { NAV };
-            ui.z.verlauf(r(0.0, 0.0, breit, 345.0), 0.0, &[Ton(0.0, 0.0, 0.0, dicht), Ton(0.0, 0.0, 0.0, dicht), Ton(0.0, 0.0, 0.0, 0.0)], true);
+            let dicht = if self.k.skin == skins::EIGENER || s.eckig() { 0.62 } else { 0.34 };
+            ui.z.verlauf(r(0.0, 0.0, NAV, 345.0), 0.0, &[Ton(0.0, 0.0, 0.0, dicht), Ton(0.0, 0.0, 0.0, dicht), Ton(0.0, 0.0, 0.0, 0.0)], true);
         }
         if let Some((b, _)) = &self.logo {
             ui.z.bild(b, r(20.0, 23.0, 30.0, 30.0));
         }
         ui.titel("Frostwave", r(60.0, 20.0, NAV - 64.0, 36.0), 21.0, s.text);
         ui.z.verlauf(r(22.0, 58.0, 60.0, 3.0), 1.5, &[s.akzent, s.aktiv], false);
-        for (i, (name, symbol)) in SEITEN.iter().enumerate() {
-            let a = r(12.0, 80.0 + i as f32 * 46.0, NAV - 24.0, 40.0);
+        ui.aktivflaeche(r(12.0, 80.0 + self.seite as f32 * zeile, NAV - 24.0, zeile - 5.0), s.radius.min(12.0), false);
+        for (i, (name, symbol)) in SEITEN.iter().enumerate().take(if tastatur { 6 } else { 5 }) {
+            let a = r(12.0, 80.0 + i as f32 * zeile, NAV - 24.0, zeile - 5.0);
             let gewaehlt = i == self.seite;
             if ui.knopf_nav(id("nav", i), a, gewaehlt) {
                 self.seite_waehlen(ui, i);
@@ -725,6 +778,195 @@ impl Ansicht {
         y + 66.0
     }
 
+    // ---- Tastatur ----
+
+    fn tastatur(&mut self, ui: &mut Ui, a: R) -> f32 {
+        let mut y = a.y;
+        ui.karte(r(a.x, y, a.b, 62.0));
+        self.geaendert |= ui.schalter(id("display", 0), r(a.x + 20.0, y + 13.0, 330.0, 36.0), tx("Display der Tastatur steuern", "Control the keyboard display"), &mut self.k.anzeige.steuern);
+        if let Some(p) = self.status.akku {
+            ui.leise(&tf!("Akku der Tastatur: {p} %", "Keyboard battery: {p} %"), r(a.x + 360.0, y, a.b - 380.0, 62.0), 13.5, Lage::Rechts);
+        }
+        y += 78.0;
+        if !self.k.anzeige.steuern {
+            ui.karte(r(a.x, y, a.b, 62.0));
+            ui.leise(tx("Das Display zeigt, was in der Tastatur eingestellt ist.", "The display shows whatever is set in the keyboard."), r(a.x + 20.0, y, a.b - 40.0, 62.0), 13.5, Lage::Links);
+            return y + 62.0;
+        }
+
+        let c = ui.kasten(tx("Anzeige", "Display"), r(a.x, y, a.b, 262.0));
+        const INHALTE: [Inhalt; 5] = [Inhalt::Systemwerte, Inhalt::Uhr, Inhalt::Akku, Inhalt::Eigene, Inhalt::Animation];
+        let namen = [tx("Systemwerte", "System values"), tx("Uhr", "Clock"), tx("Akku", "Battery"), tx("Animationen und GIFs", "Animations and GIFs"), tx("Werksanimation", "Factory animation")];
+        if let Some(n) = ui.auswahl("inhalt", r(c.x, c.y, c.b + 6.0, 36.0), &namen, INHALTE.iter().position(|i| *i == self.k.anzeige.inhalt).unwrap_or(0)) {
+            (self.k.anzeige.inhalt, self.geaendert) = (INHALTE[n], true);
+        }
+        // Sinngemäße Vorschau; die Schriften des Displays gehören der Tastatur
+        let d = r(c.x + (c.b - 468.0) / 2.0, c.y + 52.0, 468.0, 144.0);
+        ui.z.flaeche(d, 14.0, Ton(0.01, 0.01, 0.012, 1.0));
+        ui.z.rahmen(d, 14.0, ui.skin.text.mit(0.28), 1.0);
+        let deckung = 0.35 + 0.65 * self.k.anzeige.helligkeit as f32 / 100.0;
+        let hell = Ton(1.0, 1.0, 1.0, deckung);
+        let feld = |i: usize, n: usize| r(d.x + 16.0 + i as f32 * (d.b - 32.0) / n as f32, d.y, (d.b - 32.0) / n as f32, d.h);
+        let zeigen = |ui: &mut Ui, f: R, oben: &str, unten: &str| {
+            ui.farbig(oben, r(f.x, f.y + 22.0, f.b, 24.0), 15.0, Lage::Mitte, hell.mit(deckung * 0.75));
+            ui.farbig(unten, r(f.x, f.y + 52.0, f.b, 58.0), 40.0, Lage::Mitte, hell);
+        };
+        match self.k.anzeige.inhalt {
+            Inhalt::Systemwerte => {
+                let werte = self.k.anzeige.werte.clone();
+                for (i, &n) in werte.iter().enumerate() {
+                    let wert = self.status.anzeige.iter().find(|w| w.0 == n).and_then(|w| w.1).map_or("–".into(), |w| w.to_string());
+                    zeigen(ui, feld(i, werte.len()), anzeige::name(n), &format!("{wert} {}", anzeige::WERTE[n].einheit));
+                }
+            }
+            Inhalt::Uhr => {
+                let t = crate::system::ortszeit();
+                let zeit = if self.k.anzeige.zwoelf_stunden { format!("{}:{:02} {}", (t[3] + 11) % 12 + 1, t[4], if t[3] < 12 { "AM" } else { "PM" }) } else { format!("{:02}:{:02}", t[3], t[4]) };
+                zeigen(ui, d, &tf!("{:02}.{:02}.{}", "{1:02}/{0:02}/{2}", t[2], t[1], t[0]), &zeit);
+            }
+            Inhalt::Akku => zeigen(ui, d, tx("Akku", "Battery"), &self.status.akku.map_or("–".into(), |p| format!("{p} %"))),
+            Inhalt::Eigene => {
+                self.filme_bereit();
+                let zeit = self.standzeit.unwrap_or_else(|| self.offen_seit.elapsed().as_secs_f32());
+                if self.filmbilder.len() != self.filme.len() {
+                    self.filmbilder = self.filme.iter().filter_map(|f| ui.z.bild_erzeugen(&f.1.vorschau(zeit), film::B, film::H)).collect();
+                }
+                for (bild, (_, f)) in self.filmbilder.iter().zip(&self.filme) {
+                    let _ = unsafe { bild.CopyFromMemory(None, f.vorschau(zeit).as_ptr().cast(), film::B as u32 * 4) };
+                }
+                if let Some(b) = self.filmbilder.get(self.film) {
+                    ui.z.bild(b, r(d.x + 13.0, d.y + 4.0, 442.0, 136.0));
+                }
+            }
+            Inhalt::Animation => zeigen(ui, d, tx("Animation der Tastatur", "Keyboard animation"), &(self.k.anzeige.animation + 1).to_string()),
+        }
+        y += 278.0;
+
+        let halb = (a.b - 16.0) / 2.0;
+        const HOCH: f32 = 276.0;
+        if self.k.anzeige.inhalt == Inhalt::Eigene {
+            y = self.filmwahl(ui, r(a.x, y, a.b, 0.0)) + 16.0;
+        }
+        match self.k.anzeige.inhalt {
+            Inhalt::Eigene => {
+                let c = ui.kasten(tx("Gut zu wissen", "Good to know"), r(a.x, y, halb, HOCH));
+                ui.absatz(tx("In der Tastatur ist Platz für eine Animation. Eine neue ersetzt die alte; danach läuft sie dort von selbst und kostet den PC keine Leistung. Längere GIFs werden auf 36 Bilder gekürzt, die Dauer bleibt gleich. Das Display zeigt 208 × 64 Punkte in 16 Graustufen.", "The keyboard has room for one animation. A new one replaces the old one; it then runs by itself and costs the PC nothing. Longer GIFs are reduced to 36 frames of the same total length. The display shows 208 × 64 pixels in 16 shades of grey."), r(c.x, c.y, c.b, 160.0), 13.0);
+            }
+            Inhalt::Systemwerte => {
+                let c = ui.kasten(tx("Werte (einer oder zwei)", "Values (one or two)"), r(a.x, y, halb, HOCH));
+                for n in 0..anzeige::WERTE.len() {
+                    let b = (c.b + 8.0) / 2.0;
+                    let k = r(c.x + (n % 2) as f32 * b, c.y + (n / 2) as f32 * 42.0, b - 8.0, 34.0);
+                    let an = self.k.anzeige.werte.iter().position(|w| *w == n);
+                    if ui.knopf(id("wert", n), k, anzeige::name(n), an.is_some()) {
+                        let w = &mut self.k.anzeige.werte;
+                        match an {
+                            Some(i) if w.len() > 1 => drop(w.remove(i)),
+                            Some(_) => {}
+                            None => {
+                                if w.len() == 2 {
+                                    w.pop();
+                                }
+                                w.push(n);
+                            }
+                        }
+                        (self.geaendert, ui.nochmal) = (true, true);
+                    }
+                }
+                let fehlt = self.status.anzeige.iter().find(|(n, w)| w.is_none() && self.k.anzeige.werte.contains(n));
+                let hinweis = match fehlt {
+                    Some((3..=5, _)) => tx("GPU-Werte gibt es nur mit einer NVIDIA-Grafikkarte.", "GPU values need an NVIDIA graphics card."),
+                    Some(_) => tx("Ein Wert ist auf diesem PC nicht messbar.", "One value cannot be measured on this PC."),
+                    None => "",
+                };
+                ui.leise(hinweis, r(c.x, c.y + 170.0, c.b, 34.0), 12.5, Lage::Links);
+            }
+            Inhalt::Uhr => {
+                let c = ui.kasten(tx("Uhr", "Clock"), r(a.x, y, halb, HOCH));
+                if let Some(n) = ui.auswahl("stunden", r(c.x, c.y, c.b + 6.0, 34.0), &[tx("24 Stunden", "24 hours"), tx("12 Stunden", "12 hours")], self.k.anzeige.zwoelf_stunden as usize) {
+                    (self.k.anzeige.zwoelf_stunden, self.geaendert) = (n == 1, true);
+                }
+            }
+            Inhalt::Akku => {
+                let c = ui.kasten(tx("Akku", "Battery"), r(a.x, y, halb, HOCH));
+                ui.leise(tx("Der Ladestand wird jede Minute gelesen.", "The charge level is read every minute."), r(c.x, c.y, c.b, 34.0), 13.0, Lage::Links);
+            }
+            Inhalt::Animation => {
+                let c = ui.kasten(tx("Animation aus der Tastatur", "Animation stored in the keyboard"), r(a.x, y, halb, HOCH));
+                if let Some(n) = ui.auswahl("animation", r(c.x, c.y, c.b + 6.0, 34.0), &["1", "2", "3", "4", "5"], self.k.anzeige.animation as usize) {
+                    (self.k.anzeige.animation, self.geaendert) = (n as i32, true);
+                }
+                ui.absatz(tx("Diese fünf stecken fest in der Tastatur und lassen sich nicht auslesen, deshalb gibt es dafür kein Vorschaubild. Mit Vorschau: „Animationen und GIFs“.", "These five are built into the keyboard and cannot be read out, so there is no preview picture for them. With preview: “Animations and GIFs”."), r(c.x, c.y + 48.0, c.b, 90.0), 12.5);
+            }
+        }
+        let c = ui.kasten(tx("Verhalten", "Behaviour"), r(a.x + halb + 16.0, y, halb, HOCH));
+        ui.text(tx("Helligkeit", "Brightness"), r(c.x, c.y, 96.0, 32.0), 14.0, Lage::Links);
+        self.geaendert |= ui.regler(id("display-hell", 0), r(c.x + 100.0, c.y, c.b - 156.0, 32.0), &mut self.k.anzeige.helligkeit, 10, 100, 10);
+        ui.fett(&format!("{} %", self.k.anzeige.helligkeit), r(c.x + c.b - 50.0, c.y, 50.0, 32.0), 14.0, Lage::Rechts);
+        self.geaendert |= ui.schalter(id("display-weg", 0), r(c.x, c.y + 46.0, c.b, 34.0), tx("Aus, wenn du weg bist", "Off while you are away"), &mut self.k.anzeige.aus_bei_abwesenheit);
+        ui.absatz(tx("Gilt für Sperre, dunklen Bildschirm und Zeitplan, wie auf der Seite System eingestellt. Ohne Frostwave zeigt das Display eine Animation.", "Applies when locked, when the screen is off and on schedule, as set on the System page. Without Frostwave the display shows an animation."), r(c.x, c.y + 88.0, c.b, 80.0), 12.5);
+        y + HOCH
+    }
+
+    /// Galerie der Animationen für das Display, eigene Datei und Übertragung. Ergebnis: Unterkante
+    fn filmwahl(&mut self, ui: &mut Ui, a: R) -> f32 {
+        const SPALTEN: usize = 4;
+        let hoch = 44.0 + 2.0 * 98.0 + 58.0;
+        let c = ui.kasten(tx("Animation auswählen", "Choose an animation"), r(a.x, a.y, a.b, hoch));
+        let b = (c.b + 14.0) / SPALTEN as f32;
+        let kh = (b - 14.0) * film::H as f32 / film::B as f32;
+        for i in 0..=self.filme.len().min(film::namen().len() + 1) {
+            let k = r(c.x + (i % SPALTEN) as f32 * b, c.y + (i / SPALTEN) as f32 * 98.0, b - 14.0, kh);
+            let (heiss, klick) = ui.eigene(id("film", i), r(k.x, k.y, k.b, kh + 24.0));
+            let gewaehlt = i == self.film && i < self.filme.len();
+            ui.z.flaeche(k, 5.0, Ton(0.01, 0.01, 0.012, 1.0));
+            if let Some(bild) = self.filmbilder.get(i) {
+                ui.z.bild(bild, k.innen(2.0));
+            } else {
+                ui.symbol('\u{E710}', k, 20.0, ui.skin.akzent);
+            }
+            ui.z.rahmen(k, 5.0, if gewaehlt { ui.skin.akzent } else { ui.skin.text.mit(if heiss { 0.6 } else { 0.25 }) }, if gewaehlt { 2.5 } else { 1.0 });
+            let name = self.filme.get(i).map_or_else(|| tx("GIF oder Bild laden …", "Load GIF or picture …").to_string(), |f| f.0.clone());
+            let kurz = if name.chars().count() > 28 { name.chars().take(26).chain(['…']).collect() } else { name };
+            let t = r(k.x, k.y + kh + 4.0, k.b, 20.0);
+            if gewaehlt { ui.fett(&kurz, t, 13.0, Lage::Mitte) } else { ui.leise(&kurz, t, 13.0, Lage::Mitte) }
+            if klick {
+                if i < self.filme.len() { self.film = i } else { self.auftrag = Some(Auftrag::Film) }
+            }
+        }
+        let y = c.y + 2.0 * 98.0 + 6.0;
+        let laeuft = matches!(self.status.film, Filmstand::Laeuft(_));
+        if let Filmstand::Laeuft(anteil) = self.status.film {
+            let l = r(c.x, y + 13.0, 330.0, 8.0);
+            ui.z.flaeche(l, 4.0, ui.skin.text.mit(0.15));
+            ui.z.flaeche(r(l.x, l.y, (l.b * anteil).max(8.0), l.h), 4.0, ui.skin.akzent);
+        } else if ui.knopf(id("senden", 0), r(c.x, y, 230.0, 34.0), tx("Auf die Tastatur übertragen …", "Transfer to keyboard …"), true) {
+            self.auftrag = Some(Auftrag::Uebertragen);
+        }
+        let eigene = self.film >= film::namen().len();
+        if !laeuft && eigene {
+            if ui.knopf(id("film-neu", 0), r(c.x + 240.0, y, 130.0, 34.0), tx("Andere Datei …", "Other file …"), false) {
+                self.auftrag = Some(Auftrag::Film);
+            }
+            if let Some(datei) = self.film_quelle.clone() {
+                if let Some(n) = ui.auswahl("film-lage", r(c.x + 380.0, y, 196.0, 34.0), &[tx("Ganz", "Whole"), tx("Füllend", "Fill")], self.k.anzeige.fuellen as usize) {
+                    (self.k.anzeige.fuellen, self.geaendert, ui.nochmal) = (n == 1, true, true);
+                    let _ = self.film_laden(&datei);
+                }
+            }
+        }
+        let text = match &self.status.film {
+            Filmstand::Laeuft(anteil) => tf!("Übertragung läuft: {:.0} %. Bitte die Tastatur eingeschaltet lassen.", "Transferring: {:.0} %. Please keep the keyboard switched on.", anteil * 100.0),
+            Filmstand::Fertig => tx("Fertig übertragen.", "Transfer complete.").into(),
+            Filmstand::Fehler(e) => tf!("Nicht übertragen: {e}", "Not transferred: {e}"),
+            Filmstand::Ruhe if self.k.anzeige.film.is_empty() => tx("Noch nichts übertragen", "Nothing transferred yet").into(),
+            Filmstand::Ruhe => tf!("In der Tastatur: {}", "In the keyboard: {}", self.k.anzeige.film),
+        };
+        let links = if laeuft { 340.0 } else if !eigene { 240.0 } else { 584.0 };
+        ui.leise(&text, r(c.x + links, y, c.b - links, 34.0), 12.5, Lage::Rechts);
+        a.y + hoch
+    }
+
     // ---- System ----
 
     fn system(&mut self, ui: &mut Ui, a: R) -> f32 {
@@ -745,15 +987,16 @@ impl Ansicht {
             }
         }
         let mut y = a.y;
-        let b = (a.b - 40.0 + 12.0) / 5.0;
+        const SPALTEN: usize = 6;
+        let b = (a.b - 40.0 + 12.0) / SPALTEN as f32;
         let kh = (b - 12.0) * KH as f32 / KB as f32;
-        let hoch = 52.0 + 2.0 * (kh + 40.0) + 8.0;
+        let hoch = 52.0 + 2.0 * (kh + 40.0);
         let c = ui.kasten(tx("Aussehen", "Appearance"), r(a.x, y, a.b, hoch));
-        for (i, s) in SKINS.iter().enumerate() {
-            let k = r(c.x + (i % 5) as f32 * b, c.y + (i / 5) as f32 * (kh + 40.0), b - 12.0, kh);
+        for (i, (s, nummer)) in SKINS.iter().zip(skins::NUMMERN).enumerate() {
+            let k = r(c.x + (i % SPALTEN) as f32 * b, c.y + (i / SPALTEN) as f32 * (kh + 40.0), b - 12.0, kh);
             let (heiss, klick) = ui.eigene(id("skin", i), r(k.x, k.y, k.b, kh + 30.0));
-            if klick && self.k.skin != i {
-                (self.k.skin, self.geaendert) = (i, true);
+            if klick && self.k.skin != nummer {
+                (self.k.skin, self.geaendert) = (nummer, true);
             }
             if let Some(bild) = self.kacheln.get(i) {
                 ui.z.bild(bild, k);
@@ -765,7 +1008,7 @@ impl Ansicht {
             ui.z.flaeche(r(m.x + 7.0, m.y + 8.0, m.b * 0.55, 4.0), 2.0, s.text);
             ui.z.flaeche(r(m.x + 7.0, m.y + m.h - 14.0, m.b * 0.35, 7.0), 3.0, s.aktiv);
             ui.z.kreis(m.x + m.b - 13.0, m.y + m.h - 11.0, 4.5, s.akzent);
-            let gewaehlt = i == self.k.skin;
+            let gewaehlt = nummer == self.k.skin;
             ui.z.rahmen(k, 4.0, if gewaehlt { ui.skin.akzent } else { ui.skin.text.mit(if heiss { 0.6 } else { 0.25 }) }, if gewaehlt { 3.0 } else { 1.0 });
             let t = r(k.x, k.y + kh + 5.0, k.b, 22.0);
             if gewaehlt { ui.fett(sprache::name(s.name), t, 13.5, Lage::Mitte) } else { ui.leise(sprache::name(s.name), t, 13.5, Lage::Mitte) }
@@ -947,9 +1190,7 @@ impl Ui {
         let (heiss, klick) = self.eigene(id, a);
         let s = self.skin;
         let radius = s.radius.min(12.0);
-        if gewaehlt {
-            self.aktivflaeche(a, radius, heiss);
-        } else if heiss {
+        if heiss && !gewaehlt {
             self.z.flaeche(a, radius, s.text.mit(0.13));
         }
         klick

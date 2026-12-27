@@ -1,7 +1,7 @@
 //! Beleuchtung an USB: Aura-Controller des Mainboards und Tastatur ROG Azoth.
 
 use crate::sprache::{tf, tx};
-use crate::{effekte::*, konfig::{Konfig, Licht}, system::*};
+use crate::{anzeige, effekte::*, konfig::{Konfig, Licht}, system::*};
 use std::{collections::HashMap, thread::sleep, time::{Duration, Instant}};
 
 /// Aura-Controller (0B05:18F3): die LEDs auf dem Board, zwei 12-V-RGB- und zwei 5-V-ARGB-Anschlüsse.
@@ -145,6 +145,9 @@ pub struct Tastatur {
     usb: Hid,
     bild: Vec<u8>,
     verloren: u32,
+    /// Was das Display gerade zeigt: an, Helligkeit, letzter Befehl und wann er kam
+    display: (Option<bool>, i32, Vec<u8>, Instant),
+    display_fehler: u32,
 }
 
 pub static TASTATUR_EFFEKTE: [GeraeteEffekt; 12] = [
@@ -175,7 +178,7 @@ const TASTEN: [u8; 82] = [
 
 impl Tastatur {
     pub fn neu() -> Ergebnis<Tastatur> {
-        Ok(Tastatur { usb: Hid::neu("vid_0b05&pid_1ace&mi_02&col02", tx("Der ROG Omni Receiver", "The ROG Omni Receiver"))?, bild: vec![], verloren: 0 })
+        Ok(Tastatur { usb: Hid::neu("vid_0b05&pid_1ace&mi_02&col02", tx("Der ROG Omni Receiver", "The ROG Omni Receiver"))?, bild: vec![], verloren: 0, display: (None, -1, vec![], Instant::now()), display_fehler: 0 })
     }
 
     /// Dauerhaft: in der Tastatur speichern, damit es auch nach dem Ausschalten und ohne PC gilt.
@@ -199,7 +202,107 @@ impl Tastatur {
         if self.verloren < 20 { Ok(()) } else { ergebnis }
     }
 
+    /// Bringt das Display auf den gewünschten Stand; gesendet wird nur, was sich geändert hat.
+    pub fn anzeigen(&mut self, an: bool, helligkeit: i32, paket: Option<Vec<u8>>) -> Ergebnis<()> {
+        let ergebnis = self.anzeigen_versuchen(an, helligkeit, paket);
+        if ergebnis.is_ok() {
+            self.display_fehler = 0;
+            return Ok(());
+        }
+        // Wie beim Licht: Einzelne verlorene Funkpakete sind normal
+        self.display.0 = None;
+        self.display_fehler += 1;
+        if self.display_fehler < 20 { Ok(()) } else { ergebnis }
+    }
+
+    fn anzeigen_versuchen(&mut self, an: bool, helligkeit: i32, paket: Option<Vec<u8>>) -> Ergebnis<()> {
+        const GEDULD: u32 = 60;
+        if self.display.0 != Some(an) {
+            self.senden(&[0x02, 0x69, 0x00, 0x00, 0x00, an as u8], GEDULD)?;
+            self.display = (Some(an), -1, vec![], Instant::now());
+        }
+        if !an {
+            return Ok(());
+        }
+        if self.display.1 != helligkeit {
+            self.senden(&[0x02, 0x68, 0x00, 0x00, 0x00, helligkeit as u8], GEDULD)?;
+            self.display.1 = helligkeit;
+        }
+        let Some(p) = paket else { return Ok(()) };
+        // Laufende Werte ab und zu wiederholen, falls die Tastatur inzwischen etwas anderes zeigt; eine Animation
+        // finge dabei von vorn an
+        let wieder = p[1] != 0x61 && self.display.3.elapsed() > Duration::from_secs(10);
+        if self.display.2 != p || wieder {
+            match self.senden(&p, GEDULD) {
+                // Der Bildspeicher ist leer; nicht ständig wieder fragen
+                Err(e) if p == anzeige::EIGENES_BILD && e == abgelehnt() => {}
+                e => e?,
+            }
+            (self.display.2, self.display.3) = (p, Instant::now());
+        }
+        Ok(())
+    }
+
+    /// Überträgt eine Animation in den Bildspeicher. Jedes Paket muss mit seiner Nummer bestätigt werden.
+    /// `weiter` bekommt den Fortschritt und kann abbrechen.
+    pub fn film_senden(&mut self, daten: &[u8], mut weiter: impl FnMut(f32) -> bool) -> Ergebnis<()> {
+        self.display.2.clear();
+        let pakete = anzeige::film_pakete(daten);
+        let ergebnis = pakete.iter().enumerate().try_for_each(|(i, p)| {
+            if !weiter(i as f32 / pakete.len() as f32) {
+                return Err(tx("abgebrochen", "cancelled").into());
+            }
+            self.paket_bestaetigt(p)
+        });
+        if ergebnis.is_err() {
+            // Zurück zu einer eingebauten Animation, damit das Display nicht schwarz bleibt
+            sleep(Duration::from_millis(300));
+            let _ = self.senden(&anzeige::animation(1), 500);
+            let _ = self.senden(&anzeige::animation(0), 500);
+            return ergebnis;
+        }
+        (self.display.2, self.display.3) = (anzeige::EIGENES_BILD.to_vec(), Instant::now());
+        // Die Tastatur bestätigt, bevor sie fertig ist
+        sleep(Duration::from_millis(1200));
+        Ok(())
+    }
+
+    fn paket_bestaetigt(&self, daten: &[u8]) -> Ergebnis<()> {
+        let mut p = [0u8; 64];
+        p[..daten.len()].copy_from_slice(daten);
+        let gleich = if daten[2] == 2 { 5 } else { 3 };
+        for versuch in 0..5 {
+            self.usb.schreiben(&p)?;
+            let zeit = Instant::now();
+            while zeit.elapsed() < Duration::from_millis(400) {
+                let mut r = [0u8; 64];
+                if self.usb.lesen(&mut r, 200)?.is_none() {
+                    continue;
+                }
+                if r[1..gleich] == p[1..gleich] {
+                    return Ok(());
+                }
+                if r[1] == 0xFF && r[2] == 0xAA {
+                    // Beim Wiederholen heißt das: Das Paket war schon angekommen, nur die Bestätigung ging verloren.
+                    // Fehlt doch eins, lehnt die Tastatur gleich das nächste ab.
+                    return if versuch > 0 && daten[2] == 2 { Ok(()) } else { Err(abgelehnt()) };
+                }
+            }
+        }
+        Err(tx("Die Azoth antwortet nicht (ausgeschaltet oder im Ruhezustand)", "The Azoth is not responding (switched off or asleep)").into())
+    }
+
+    /// Ladestand in Prozent.
+    pub fn akku(&self) -> Option<i32> {
+        let r = self.fragen(&[0x02, 0x12, 0x01], 60).ok()?;
+        (1..=100).contains(&r[6]).then_some(r[6] as i32)
+    }
+
     fn senden(&self, daten: &[u8], geduld_ms: u32) -> Ergebnis<()> {
+        self.fragen(daten, geduld_ms).map(|_| ())
+    }
+
+    fn fragen(&self, daten: &[u8], geduld_ms: u32) -> Ergebnis<[u8; 64]> {
         let mut p = [0u8; 64];
         p[..daten.len()].copy_from_slice(daten);
         self.usb.schreiben(&p)?;
@@ -210,14 +313,18 @@ impl Tastatur {
                 break;
             }
             if r[1] == daten[1] {
-                return Ok(());
+                return Ok(r);
             }
             if r[1] == 0xFF && r[2] == 0xAA {
-                return Err(tx("Die Azoth lehnt den Lichtbefehl ab", "The Azoth rejected the lighting command").into());
+                return Err(abgelehnt());
             }
         }
         Err(tx("Die Azoth antwortet nicht (ausgeschaltet oder im Ruhezustand)", "The Azoth is not responding (switched off or asleep)").into())
     }
+}
+
+fn abgelehnt() -> String {
+    tx("Die Azoth lehnt den Befehl ab", "The Azoth rejected the command").into()
 }
 
 pub fn bild_pakete(neu: &[u8], vorher: &[u8]) -> Vec<Vec<u8>> {

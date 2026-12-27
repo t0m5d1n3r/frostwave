@@ -62,6 +62,42 @@ impl Default for Gruppe {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub enum Inhalt {
+    #[default]
+    Systemwerte,
+    Uhr,
+    Akku,
+    Animation,
+    /// Selbst übertragene Animation
+    Eigene,
+}
+
+/// Display der Tastatur
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct Anzeige {
+    pub steuern: bool,
+    pub inhalt: Inhalt,
+    /// Ein oder zwei Nummern aus `anzeige::WERTE`
+    pub werte: Vec<usize>,
+    pub zwoelf_stunden: bool,
+    pub animation: i32,
+    /// Name der übertragenen Animation
+    pub film: String,
+    /// Eigene Bilder füllend zuschneiden, statt sie ganz zu zeigen
+    pub fuellen: bool,
+    pub helligkeit: i32,
+    /// Aus, solange auch die Beleuchtung wegen Abwesenheit aus wäre
+    pub aus_bei_abwesenheit: bool,
+}
+
+impl Default for Anzeige {
+    fn default() -> Self {
+        Anzeige { steuern: true, inhalt: Inhalt::Systemwerte, werte: vec![0], zwoelf_stunden: false, animation: 0, film: String::new(), fuellen: false, helligkeit: 100, aus_bei_abwesenheit: true }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub enum Profil {
     #[default]
     Automatik,
@@ -138,6 +174,7 @@ pub struct Konfig {
     pub weitere: Licht,
     /// Gewählte und abgewählte Geräte; was hier fehlt, folgt der Vorgabe
     pub geraete: BTreeMap<String, bool>,
+    pub anzeige: Anzeige,
 }
 
 impl Default for Konfig {
@@ -185,6 +222,7 @@ impl Default for Konfig {
             versatz_ms: 0,
             weitere: Licht::default(),
             geraete: BTreeMap::new(),
+            anzeige: Anzeige::default(),
         }
     }
 }
@@ -251,6 +289,14 @@ impl Konfig {
         self.drosselschutz_temperatur = self.drosselschutz_temperatur.clamp(75, 90);
         self.drosselschutz_minuten = self.drosselschutz_minuten.clamp(1, 30);
         self.bild_deckkraft = self.bild_deckkraft.clamp(40, 95);
+        self.skin = crate::skins::gueltig(self.skin);
+        self.anzeige.werte.retain(|n| *n < crate::anzeige::WERTE.len());
+        self.anzeige.werte.truncate(2);
+        if self.anzeige.werte.is_empty() {
+            self.anzeige.werte = vec![0];
+        }
+        self.anzeige.helligkeit = self.anzeige.helligkeit.clamp(10, 100);
+        self.anzeige.animation = self.anzeige.animation.clamp(0, crate::anzeige::ANIMATIONEN - 1);
         let vorgabe = Konfig::default();
         if self.kurve_pumpe == [(40, 20), (62, 30), (80, 60), (90, 75)] {
             // Unveränderte Vorgabe von Version 2.0; sie hätte die Pumpe nie unter 20 % gelassen

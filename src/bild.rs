@@ -1,10 +1,10 @@
 //! Eigenes Bild als Skin: einlesen, passend zuschneiden oder auffüllen und die Farben der Oberfläche daraus ableiten.
 
 use crate::sprache::tf;
-use crate::effekte::Farbe;
+use crate::{effekte::Farbe, film::{self, Film}};
 use std::path::Path;
 use windows::{
-    core::{w, Interface, Result, HSTRING},
+    core::{w, Interface, Result, HSTRING, PCWSTR},
     Win32::{
         Foundation::{GENERIC_READ, GENERIC_WRITE},
         Graphics::Imaging::*,
@@ -38,6 +38,70 @@ fn mit_wic<T>(f: impl FnOnce(&IWICImagingFactory) -> Result<T>) -> Result<T> {
 
 unsafe fn oeffnen(wic: &IWICImagingFactory, datei: &Path) -> Result<IWICBitmapFrameDecode> {
     wic.CreateDecoderFromFilename(&HSTRING::from(datei), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?.GetFrame(0)
+}
+
+/// Alle Bilder einer Datei für das Display der Tastatur, bei GIFs richtig übereinandergelegt.
+pub fn filmbilder(datei: &Path, fuellen: bool) -> std::result::Result<Film, String> {
+    mit_wic(|wic| unsafe {
+        let d = wic.CreateDecoderFromFilename(&HSTRING::from(datei), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
+        let zahl = |m: Option<&IWICMetadataQueryReader>, ort: PCWSTR| {
+            let mut v = PROPVARIANT::default();
+            m.and_then(|m| m.GetMetadataByName(ort, &mut v).ok()).and_then(|_| u16::try_from(&v).ok()).unwrap_or(0) as usize
+        };
+        let anzahl = d.GetFrameCount()?.min(3000);
+        let erstes = d.GetFrame(0)?;
+        let (mut b, mut h) = (0, 0);
+        erstes.GetSize(&mut b, &mut h)?;
+        if anzahl == 1 {
+            // Große Fotos schon beim Lesen verkleinern
+            let f = (1600.0 / b.max(h) as f64).min(1.0);
+            let klein = skaliert(wic, &erstes.cast()?, (b as f64 * f) as u32, (h as f64 * f) as u32)?;
+            let Punkte(p, b, h) = lesen(&WICConvertBitmapSource(&GUID_WICPixelFormat32bppPBGRA, &klein)?, None)?;
+            return Ok(Film::neu(&[(film::einpassen(&p, b, h, fuellen), 1000)]));
+        }
+        let ganz = d.GetMetadataQueryReader().ok();
+        let gross = |v: usize, sonst: u32| if (1..=8192).contains(&v) { v } else { sonst as usize };
+        let (b, h) = (gross(zahl(ganz.as_ref(), w!("/logscrdesc/Width")), b), gross(zahl(ganz.as_ref(), w!("/logscrdesc/Height")), h));
+        let dauer: Vec<u16> = (0..anzahl).map(|i| {
+            // Sehr kurze Angaben behandeln alle Browser als 100 ms
+            let t = d.GetFrame(i).ok().and_then(|f| f.GetMetadataQueryReader().ok()).map_or(0, |m| zahl(Some(&m), w!("/grctlext/Delay")));
+            if t < 2 { 100 } else { (t * 10).min(60_000) as u16 }
+        }).collect();
+        let wahl = film::auswaehlen(&dauer);
+        let (mut flaeche, mut fertig) = (vec![0xFF00_0000u32; b * h], vec![]);
+        for i in 0..anzahl {
+            let f = d.GetFrame(i)?;
+            let m = f.GetMetadataQueryReader().ok();
+            let an = |ort| zahl(m.as_ref(), ort);
+            let (links, oben, danach) = (an(w!("/imgdesc/Left")), an(w!("/imgdesc/Top")), an(w!("/grctlext/Disposal")));
+            let farbig = WICConvertBitmapSource(&GUID_WICPixelFormat32bppPBGRA, &f)?;
+            let (mut fb, mut fh) = (0, 0);
+            farbig.GetSize(&mut fb, &mut fh)?;
+            let mut p = vec![0u8; fb as usize * fh as usize * 4];
+            farbig.CopyPixels(std::ptr::null(), fb * 4, &mut p)?;
+            let vorher = (danach == 3).then(|| flaeche.clone());
+            let (fb, fh) = (fb as usize, fh as usize);
+            for y in 0..fh.min(h.saturating_sub(oben)) {
+                for x in 0..fb.min(b.saturating_sub(links)) {
+                    let q = &p[(y * fb + x) * 4..][..4];
+                    let z = &mut flaeche[(y + oben) * b + x + links];
+                    let rest = 255 - q[3] as u32;
+                    let k = |n: usize| (q[n] as u32 + (*z >> (8 * n) & 255) * rest / 255).min(255) << (8 * n);
+                    *z = 0xFF00_0000 | k(0) | k(1) | k(2);
+                }
+            }
+            if let Some((_, dauer)) = wahl.iter().find(|w| w.0 == i as usize) {
+                fertig.push((film::einpassen(&flaeche, b, h, fuellen), *dauer));
+            }
+            match (danach, vorher) {
+                (_, Some(v)) => flaeche = v,
+                (2, _) => (oben..(oben + fh).min(h)).for_each(|y| flaeche[y * b + links.min(b)..y * b + (links + fb).min(b)].fill(0xFF00_0000)),
+                _ => {}
+            }
+        }
+        Ok(Film::neu(&fertig))
+    })
+    .map_err(|e| tf!("Die Datei lässt sich nicht lesen: {}", "The file cannot be read: {}", e.message()))
 }
 
 unsafe fn skaliert(wic: &IWICImagingFactory, quelle: &IWICBitmapSource, b: u32, h: u32) -> Result<IWICBitmapSource> {

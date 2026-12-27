@@ -58,7 +58,18 @@ extern "system" {
     fn QueryFullProcessImageNameW(h: Handle, flags: u32, name: *mut u16, n: *mut u32) -> i32;
     fn GetLastError() -> u32;
     fn GetLocalTime(t: *mut [u16; 8]);
+    fn GlobalMemoryStatusEx(s: *mut [u32; 16]) -> i32;
+    fn LoadLibraryExW(name: *const u16, h: Handle, flags: u32) -> Handle;
+    fn GetProcAddress(h: Handle, name: *const u8) -> *const c_void;
     fn GetSystemFirmwareTable(art: u32, tabelle: u32, p: *mut u8, n: u32) -> u32;
+}
+#[link(name = "pdh", kind = "raw-dylib")]
+extern "system" {
+    fn PdhOpenQueryW(quelle: *const u16, nutzer: usize, abfrage: *mut Handle) -> u32;
+    fn PdhAddEnglishCounterW(abfrage: Handle, pfad: *const u16, nutzer: usize, zaehler: *mut Handle) -> u32;
+    fn PdhCollectQueryData(abfrage: Handle) -> u32;
+    fn PdhGetFormattedCounterValue(zaehler: Handle, format: u32, art: *mut u32, wert: *mut ZaehlerWert) -> u32;
+    fn PdhCloseQuery(abfrage: Handle) -> u32;
 }
 #[link(name = "hid", kind = "raw-dylib")]
 extern "system" {
@@ -501,6 +512,119 @@ impl WinUsb {
 impl Drop for WinUsb {
     fn drop(&mut self) {
         unsafe { WinUsb_Free(self.usb) };
+    }
+}
+
+// ---- Messwerte für das Display der Tastatur ----
+
+#[repr(C)]
+struct ZaehlerWert {
+    zustand: u32,
+    wert: f64,
+}
+
+/// Belegter Arbeitsspeicher in Prozent.
+pub fn speicher_belegt() -> Option<i32> {
+    let mut s = [0u32; 16];
+    s[0] = size_of_val(&s) as u32;
+    (unsafe { GlobalMemoryStatusEx(&mut s) } != 0).then_some(s[1] as i32)
+}
+
+/// Auslastung und Takt des Prozessors aus den Leistungszählern von Windows.
+pub struct Prozessorwerte {
+    abfrage: Handle,
+    zaehler: [Handle; 3],
+    zuletzt: Option<(Instant, Option<(i32, i32)>)>,
+}
+impl Prozessorwerte {
+    pub fn neu() -> Option<Prozessorwerte> {
+        let mut p = Prozessorwerte { abfrage: null_mut(), zaehler: [null_mut(); 3], zuletzt: None };
+        unsafe {
+            if PdhOpenQueryW(null(), 0, &mut p.abfrage) != 0 {
+                return None;
+            }
+            for (z, name) in p.zaehler.iter_mut().zip(["% Processor Utility", "Processor Frequency", "% Processor Performance"]) {
+                if PdhAddEnglishCounterW(p.abfrage, weit(&format!(r"\Processor Information(_Total)\{name}")).as_ptr(), 0, z) != 0 {
+                    return None;
+                }
+            }
+            // Die erste Messung ist nur der Anfang des Zeitraums, über den gemittelt wird
+            PdhCollectQueryData(p.abfrage);
+        }
+        Some(p)
+    }
+
+    /// Prozent und Megahertz; beide Werte stammen aus derselben Messung.
+    pub fn lesen(&mut self) -> Option<(i32, i32)> {
+        if let Some((_, w)) = self.zuletzt.filter(|z| z.0.elapsed().as_millis() < 900) {
+            return w;
+        }
+        let ergebnis = (|| unsafe {
+            if PdhCollectQueryData(self.abfrage) != 0 {
+                return None;
+            }
+            let mut w = [0.0; 3];
+            for (w, z) in w.iter_mut().zip(self.zaehler) {
+                let mut roh = ZaehlerWert { zustand: 0, wert: 0.0 };
+                if PdhGetFormattedCounterValue(z, 0x200, null_mut(), &mut roh) != 0 {
+                    return None;
+                }
+                *w = roh.wert;
+            }
+            Some((w[0].round().clamp(0.0, 100.0) as i32, (w[1] * w[2] / 100.0).round() as i32))
+        })();
+        self.zuletzt = Some((Instant::now(), ergebnis));
+        ergebnis
+    }
+}
+impl Drop for Prozessorwerte {
+    fn drop(&mut self) {
+        unsafe { PdhCloseQuery(self.abfrage) };
+    }
+}
+
+/// Erste NVIDIA-Grafikkarte über die Bibliothek, die mit deren Treiber kommt.
+pub struct Grafikkarte {
+    karte: Handle,
+    temperatur: unsafe extern "C" fn(Handle, u32, *mut u32) -> u32,
+    auslastung: unsafe extern "C" fn(Handle, *mut [u32; 2]) -> u32,
+    takt: unsafe extern "C" fn(Handle, u32, *mut u32) -> u32,
+}
+impl Grafikkarte {
+    pub fn neu() -> Option<Grafikkarte> {
+        const NUR_SYSTEM32: u32 = 0x800;
+        unsafe {
+            let dll = LoadLibraryExW(weit("nvml.dll").as_ptr(), null_mut(), NUR_SYSTEM32);
+            if dll.is_null() {
+                return None;
+            }
+            let f = |name: &std::ffi::CStr| Some(GetProcAddress(dll, name.as_ptr().cast())).filter(|f| !f.is_null());
+            let start: unsafe extern "C" fn() -> u32 = std::mem::transmute(f(c"nvmlInit_v2")?);
+            let finden: unsafe extern "C" fn(u32, *mut Handle) -> u32 = std::mem::transmute(f(c"nvmlDeviceGetHandleByIndex_v2")?);
+            let mut karte = null_mut();
+            if start() != 0 || finden(0, &mut karte) != 0 {
+                return None;
+            }
+            Some(Grafikkarte {
+                karte,
+                temperatur: std::mem::transmute(f(c"nvmlDeviceGetTemperature")?),
+                auslastung: std::mem::transmute(f(c"nvmlDeviceGetUtilizationRates")?),
+                takt: std::mem::transmute(f(c"nvmlDeviceGetClockInfo")?),
+            })
+        }
+    }
+
+    /// 0 = Temperatur, 1 = Auslastung, 2 = Takt
+    pub fn lesen(&self, was: usize) -> Option<i32> {
+        let mut w = [0u32; 2];
+        let fehler = unsafe {
+            match was {
+                0 => (self.temperatur)(self.karte, 0, &mut w[0]),
+                1 => (self.auslastung)(self.karte, &mut w),
+                _ => (self.takt)(self.karte, 0, &mut w[0]),
+            }
+        };
+        (fehler == 0).then_some(w[0] as i32)
     }
 }
 

@@ -46,9 +46,15 @@ Fans, motherboard, memory and keyboard show the same effect in sync. There are 2
 
 <p align="center"><img src="bilder/licht.svg" width="100%" alt="Animation: one colour wave runs through fans, memory and keyboard"></p>
 
+### Puts your picture on the keyboard
+
+The display of the ROG Azoth shows live temperatures and load, the clock, the battery or an animation. Choose one of six, or load your own GIF or picture. You see it before you transfer it.
+
+<p align="center"><img src="bilder/tastatur-en.webp" width="100%" alt="Animation: the Keyboard page with moving previews of six animations and a button to load a GIF"></p>
+
 ### Looks the way you like
 
-Pick one of ten skins or load your own picture. Frostwave crops it, picks matching colours and keeps the text readable.
+Pick one of ten skins, now including Hologram, Neo-City and Reactor. Or load your own picture: Frostwave crops it, picks matching colours and keeps the text readable.
 
 <p align="center"><img src="bilder/skins-en.webp" width="100%" alt="Animation: Frostwave switching between its ten skins"></p>
 
@@ -78,7 +84,7 @@ Pick one of ten skins or load your own picture. Frostwave crops it, picks matchi
 | ✅ | ASUS ROG Crosshair VIII Dark Hero | Pump, temperature | Board, 2 RGB and 2 ARGB headers | Yes |
 | ✅ | Lian Li wireless fans, CL series | Fans | Yes | Yes |
 | ✅ | G.Skill RGB memory, on the board above | – | Yes | Yes |
-| ✅ | ASUS ROG Azoth, ISO layout | – | Yes | Yes |
+| ✅ | ASUS ROG Azoth, ISO layout, through its wireless receiver | – | Yes, plus the display | Yes |
 | 🧪 | Any brand with [HID LampArray](https://learn.microsoft.com/windows-hardware/design/component-guidelines/dynamic-lighting-devices) (Windows Dynamic Lighting) | – | Yes | Yes |
 | 🧪 | [Devices supported by OpenRGB](https://openrgb.org/devices.html), such as many from Corsair, Razer, Logitech, MSI and Gigabyte | – | While OpenRGB runs with its SDK server on | Yes |
 | 🧪 | Corsair Commander Pro, Obsidian 1000D | Fans | – | No |
@@ -91,14 +97,15 @@ Pick one of ten skins or load your own picture. Frostwave crops it, picks matchi
 - Fans plugged into any other motherboard cannot be controlled. The fan chip is wired differently on every model, and a wrong value could stop a pump.
 - Without a processor temperature, curves and throttle guard do nothing. This applies to every motherboard not listed above.
 - Devices without a switch are only detected, not controlled.
+- The Azoth display holds one animation at a time, in 16 shades of grey. Longer GIFs are reduced to 36 frames. Transferring a built-in animation is tested; loading your own GIF uses the same path but has not been tried on a real keyboard yet.
 
 ## Small on purpose
 
 | Measured on the development PC | |
 |---|---|
-| Installer and app in one file | **1.6 MB** |
-| Opening the window | **about 0.1 s** |
-| Memory with the window open | **about 40 MB** |
+| Installer and app in one file | **1.8 MB** |
+| Opening the window | **0.2 to 0.4 s**, Neo-City about 1 s |
+| Memory with the window open | **about 55 MB** |
 | CPU with one wave on all devices during a game | **about 1 %** of total capacity (8 threads) |
 
 ## FAQ
@@ -124,6 +131,14 @@ Frostwave recognises it but has no way to control it. If it is an RGB device, in
 <br>
 
 Another program is probably controlling them too. Close the vendor's software and turn off Dynamic Lighting for that device under Windows Settings → Personalisation → Dynamic Lighting.
+
+</details>
+
+<details>
+<summary><b>The keyboard display stays black after a transfer</b></summary>
+<br>
+
+The transfer was probably interrupted. Switch the keyboard off and on again, then transfer once more. If that does not help, choose **Factory animation** on the Keyboard page. Keep the keyboard switched on during a transfer, which takes about 15 seconds.
 
 </details>
 
@@ -167,6 +182,7 @@ The project uses the `x86_64-pc-windows-gnu` target, which needs `dlltool.exe` i
 ## Credits
 
 - [OpenRGB](https://openrgb.org): LED numbers of the ROG Azoth, SDK protocol
+- [rog-azoth-oled](https://github.com/awesomehy/rog-azoth-oled), rog-azoth-control and azoth-nn: commands for the ROG Azoth display
 - [Linux kernel](https://kernel.org): commands from corsair-cpro, nzxt-smart2, nzxt-kraken3 and nct6775
 - [ArduinoHidForWindows](https://github.com/microsoft/ArduinoHidForWindows): HID LampArray report layout
 - [tinyuz](https://github.com/sisong/tinyuz): format of the fan animations; the encoder here is an independent implementation

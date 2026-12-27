@@ -426,6 +426,12 @@ pub struct Ui {
     vorschau_fokus: bool,
 }
 
+/// Rechteck mit abgeschrägten Ecken oben rechts und unten links
+fn tafel(a: R, s: f32) -> [(f32, f32); 6] {
+    let (x, y, u, v) = (a.x + 0.5, a.y + 0.5, a.x + a.b - 0.5, a.y + a.h - 0.5);
+    [(x, y), (u - s, y), (u, y + s), (u, v), (x + s, v), (x, v - s)]
+}
+
 impl Ui {
     pub fn neu(z: Zeichner, skin: &'static Skin) -> Ui {
         Ui {
@@ -555,15 +561,39 @@ impl Ui {
     /// Karte aus getöntem Milchglas: weicher Schatten, ruhige Fläche, feine Lichtkante.
     pub fn karte(&mut self, a: R) {
         let (s, z) = (self.skin, &self.z);
+        if s.eckig() {
+            return self.karte_eckig(a);
+        }
         z.schatten(a);
         z.milchflaeche(a, s.radius, s.karte);
         let schein = if s.hell { 0.35 } else { 0.045 };
         z.verlauf(a, s.radius, &[Ton(1.0, 1.0, 1.0, schein), Ton(1.0, 1.0, 1.0, 0.0)], true);
         z.lichtkante(a, s.radius, s.rand, s.rand.mit(s.rand.3 * 0.22));
     }
+    /// Dunkles Glas mit feinem Rahmen, und betonten Ecken.
+    fn karte_eckig(&self, a: R) {
+        let (s, z) = (self.skin, &self.z);
+        let e = 14.0f32.min(a.h / 3.0);
+        let p = tafel(a, e);
+        z.vieleck(&p, true, Some(s.karte), Some((s.rand.mit(s.rand.3 * 0.75), 1.0)));
+        let (x, y, u, v) = (p[0].0, p[0].1, p[3].0, p[3].1);
+        let l = 22.0f32.min(a.h / 3.0);
+        z.vieleck(&[(x, y + l), (x, y), (x + l, y)], false, None, Some((s.akzent, 2.0)));
+        z.vieleck(&[(u, v - l), (u, v), (u - l, v)], false, None, Some((s.akzent, 2.0)));
+        z.linie((u - e - 46.0, y + 4.0), (u - e - 4.0, y + 4.0), s.akzent.mit(0.45), 2.0);
+        for i in 0..3 {
+            z.linie((x + e + 6.0 + i as f32 * 7.0, v - 4.0), (x + e + 10.0 + i as f32 * 7.0, v - 4.0), s.akzent.mit(0.55), 2.0);
+        }
+    }
+
     /// Karte mit Überschrift. Ergebnis: Fläche für den Inhalt.
     pub fn kasten(&mut self, titel: &str, a: R) -> R {
         self.karte(a);
+        if self.skin.eckig() {
+            self.z.vieleck(&[(a.x + 20.0, a.y + 18.0), (a.x + 26.0, a.y + 24.0), (a.x + 20.0, a.y + 30.0)], true, Some(self.skin.akzent), None);
+            self.titel(titel, r(a.x + 34.0, a.y + 12.0, a.b - 54.0, 24.0), 16.0, self.skin.text);
+            return r(a.x + 20.0, a.y + 44.0, a.b - 40.0, a.h - 60.0);
+        }
         self.fett(titel, r(a.x + 20.0, a.y + 12.0, a.b - 40.0, 24.0), 15.0, Lage::Links);
         r(a.x + 20.0, a.y + 44.0, a.b - 40.0, a.h - 60.0)
     }
@@ -571,6 +601,12 @@ impl Ui {
     /// Gewähltes: sanfter Verlauf der Bedienfarbe mit heller Oberkante.
     pub fn aktivflaeche(&self, a: R, radius: f32, heiss: bool) {
         let t = self.skin.aktiv.mal(if heiss { 1.10 } else { 1.0 });
+        if self.skin.eckig() {
+            let e = (a.h * 0.28).min(9.0);
+            let p = tafel(a, e);
+            self.z.vieleck(&p, true, Some(t.mit(0.82)), Some((self.skin.akzent.mit(0.75), 1.0)));
+            return;
+        }
         self.z.verlauf(a, radius, &[t.mal(1.12), t.mal(0.86)], true);
         self.z.lichtkante(a, radius, Ton(1.0, 1.0, 1.0, 0.30), Ton(1.0, 1.0, 1.0, 0.04));
     }
@@ -580,6 +616,10 @@ impl Ui {
         let radius = (s.radius * 0.6).min(a.h / 2.0);
         if gewaehlt {
             return self.aktivflaeche(a, radius, heiss);
+        }
+        if s.eckig() {
+            let p = tafel(a, (a.h * 0.28).min(9.0));
+            return z.vieleck(&p, true, Some(s.akzent.mit(if heiss { 0.22 } else { 0.08 })), Some((s.akzent.mit(if heiss { 0.85 } else { 0.38 }), 1.0)));
         }
         z.flaeche(a, radius, s.text.mit(if heiss { 0.13 } else { 0.06 }));
         z.lichtkante(a, radius, s.text.mit(if heiss { 0.28 } else { 0.16 }), s.text.mit(0.06));
@@ -615,9 +655,13 @@ impl Ui {
         let s = self.skin;
         let a = r(a.x, a.y, a.b - 6.0, a.h);
         let radius = (s.radius * 0.7).min(a.h / 2.0);
-        self.z.milchflaeche(a, radius, s.karte.mit(s.karte.3 * 0.75));
-        self.z.flaeche(a, radius, s.text.mit(0.05));
-        self.z.lichtkante(a, radius, s.text.mit(0.18), s.text.mit(0.07));
+        if s.eckig() {
+            self.z.vieleck(&tafel(a, 9.0), true, Some(s.karte), Some((s.rand, 1.0)));
+        } else {
+            self.z.milchflaeche(a, radius, s.karte.mit(s.karte.3 * 0.75));
+            self.z.flaeche(a, radius, s.text.mit(0.05));
+            self.z.lichtkante(a, radius, s.text.mit(0.18), s.text.mit(0.07));
+        }
         let b = (a.b - 6.0) / moeglich.len() as f32;
         let mut neu = None;
         for (i, t) in moeglich.iter().enumerate() {

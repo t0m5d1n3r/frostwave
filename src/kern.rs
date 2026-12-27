@@ -2,7 +2,7 @@
 //! RAM und Tastatur; jedes Gerät wird nur von genau einem davon angesprochen.
 
 use crate::sprache::{self, tf, tx};
-use crate::{drossel::Drosselschutz, effekte::{self, Animation}, geraete::{self, Geraet, Weg}, konfig::*, lamparray::{self, LampArray}, luefter::*, openrgb::{OpenRgb, Regler, PORT}, ram::{self, RamLicht}, spiele::Spielerkennung, steuerungen::Steuerung, system::*, usblicht::{Aura, Tastatur, SPALTEN}};
+use crate::{anzeige::{self, Messgeraet}, drossel::Drosselschutz, effekte::{self, Animation}, geraete::{self, Geraet, Weg}, konfig::*, lamparray::{self, LampArray}, luefter::*, openrgb::{OpenRgb, Regler, PORT}, ram::{self, RamLicht}, spiele::Spielerkennung, steuerungen::Steuerung, system::*, usblicht::{Aura, Tastatur, SPALTEN}};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     fs,
@@ -54,6 +54,20 @@ pub struct Status {
     pub drossel_rest: f64,
     pub dunkel: bool,
     pub geraete: Vec<Geraet>,
+    /// Zuletzt für das Display der Tastatur gemessen: Nummer und Wert
+    pub anzeige: Vec<(usize, Option<i32>)>,
+    pub akku: Option<i32>,
+    pub film: Filmstand,
+}
+
+/// Übertragung einer Animation in die Tastatur
+#[derive(Clone, Default, PartialEq, Debug)]
+pub enum Filmstand {
+    #[default]
+    Ruhe,
+    Laeuft(f32),
+    Fertig,
+    Fehler(String),
 }
 
 /// Messwerte alle 5 Sekunden: CPU-Temperatur, Lüfter- und Pumpendrehzahl.
@@ -87,8 +101,12 @@ pub struct Kern {
     pub gesperrt: AtomicBool,
     pub bildschirm_aus: AtomicBool,
     dunkel: AtomicBool,
+    /// Niemand schaut hin: PC gesperrt, Bildschirm aus oder nach Zeitplan
+    abwesend: AtomicBool,
     im_spiel: AtomicBool,
     protokoll: Mutex<()>,
+    /// Wartet auf die Übertragung in die Tastatur
+    film: Mutex<Option<Vec<u8>>>,
 }
 
 /// Zieldrehzahl je Gruppe und Pumpenleistung.
@@ -177,8 +195,10 @@ impl Kern {
             gesperrt: AtomicBool::new(false),
             bildschirm_aus: AtomicBool::new(false),
             dunkel: AtomicBool::new(false),
+            abwesend: AtomicBool::new(false),
             im_spiel: AtomicBool::new(false),
             protokoll: Mutex::new(()),
+            film: Default::default(),
         });
         if let Err(e) = geladen {
             // Die unlesbare Datei aufheben, statt sie beim nächsten Speichern zu überschreiben
@@ -207,6 +227,14 @@ impl Kern {
     pub fn bilddatei(&self) -> PathBuf {
         self.ordner.join("eigenes-bild.jpg")
     }
+    /// Die zuletzt in die Tastatur übertragene Animation.
+    pub fn filmdatei(&self) -> PathBuf {
+        self.ordner.join("display.film")
+    }
+    pub fn film_senden(&self, daten: Vec<u8>) {
+        self.status.lock().unwrap().film = Filmstand::Laeuft(0.0);
+        *self.film.lock().unwrap() = Some(daten);
+    }
     pub fn logdatei(&self) -> PathBuf {
         self.ordner.join("protokoll.txt")
     }
@@ -225,10 +253,11 @@ impl Kern {
         let mut stand = self.stand.lock().unwrap();
         let k = neu.unwrap_or_else(|| stand.k.clone());
         let zeit = ortszeit();
-        let dunkel = !k.licht_an
-            || k.dunkel_bei_sperre && self.gesperrt.load(Relaxed)
+        let abwesend = k.dunkel_bei_sperre && self.gesperrt.load(Relaxed)
             || k.dunkel_bei_bildschirm_aus && self.bildschirm_aus.load(Relaxed)
             || k.im_zeitplan(zeit[3] as i32 * 60 + zeit[4] as i32);
+        self.abwesend.store(abwesend, Relaxed);
+        let dunkel = !k.licht_an || abwesend;
         self.dunkel.store(dunkel, Relaxed);
         let w = k.wirksam(dunkel);
         let geraete = {
@@ -296,7 +325,7 @@ impl Kern {
         geraetewechsel_melden(|| GERAETE_NEU.store(true, Relaxed));
         let faden = |name: &str, f: fn(Arc<Kern>)| {
             let k = self.clone();
-            thread::Builder::new().name(name.into()).stack_size(256 * 1024).spawn(move || f(k)).expect("Thread")
+            thread::Builder::new().name(name.into()).stack_size(1024 * 1024).spawn(move || f(k)).expect("Thread")
         };
         vec![faden("Regelung", regelung), faden("Mainboard", board_schleife), faden("RAM", ram_schleife), faden("Tastatur", tastatur_schleife), faden("RGB-Geräte", lampen_schleife), faden("OpenRGB", openrgb_schleife)]
     }
@@ -388,8 +417,8 @@ impl Kern {
     }
 
     /// Zeigt laufend das jeweils aktuelle Bild, bis sich die Beleuchtung ändert. Kommt das Gerät nicht mit, fallen
-    /// Bilder aus, der Takt bleibt.
-    fn mitspielen(&self, wer: &str, s: &Stand, konflikt: u32, licht: &Licht, leds: usize, ms: f64, mut zeigen: impl FnMut(&[u8]) -> Ergebnis<()>) -> Ergebnis<()> {
+    /// Bilder aus, der Takt bleibt. Mindestens zweimal je Sekunde kommt ein Aufruf ohne Bild, für alles Übrige.
+    fn mitspielen(&self, wer: &str, s: &Stand, konflikt: u32, licht: &Licht, leds: usize, ms: f64, mut zeigen: impl FnMut(Option<&[u8]>) -> Ergebnis<()>) -> Ergebnis<()> {
         let wecker = Wecker::neu();
         let grund = effekte::streifen(licht, leds, true);
         let neustart = self.neustarts.load(Relaxed);
@@ -405,7 +434,7 @@ impl Kern {
                 }
                 let (n, bis) = self.takt.bild(a.bilder, a.ms, s.w.versatz_ms as f64);
                 if n != vorher {
-                    zeigen(a.bild(n))?;
+                    zeigen(Some(a.bild(n)))?;
                     vorher = n;
                     if let Some((seit, bilder)) = &mut gezaehlt {
                         *bilder += 1;
@@ -415,6 +444,7 @@ impl Kern {
                         }
                     }
                 }
+                zeigen(None)?;
                 let warten = if a.bilder == 1 { 500.0 } else { self.takt.bild(a.bilder, a.ms, s.w.versatz_ms as f64).1.min(bis).clamp(1.0, 500.0) };
                 if self.ende.warten(0) || wecker.warten(&self.ende, (warten * 1000.0) as u64) {
                     return Ok(());
@@ -802,7 +832,7 @@ fn ram_schleife(k: Arc<Kern>) {
             Ok(())
         }) && k.versuchen("RAM-LEDs", ASUS_LICHT, &mut v, || {
             let r = ram.as_mut().unwrap();
-            if s.w.synchron { k.mitspielen("RAM-LEDs", &s, ASUS_LICHT, &s.w.ram, ram::LEDS_JE_MODUL, BILD_MS, |b| r.bild(b)) } else { k.stillhalten(&s, ASUS_LICHT) }
+            if s.w.synchron { k.mitspielen("RAM-LEDs", &s, ASUS_LICHT, &s.w.ram, ram::LEDS_JE_MODUL, BILD_MS, |b| b.map_or(Ok(()), |b| r.bild(b))) } else { k.stillhalten(&s, ASUS_LICHT) }
         });
         if !ok {
             ram = None;
@@ -817,7 +847,7 @@ fn ram_schleife(k: Arc<Kern>) {
 }
 
 fn tastatur_schleife(k: Arc<Kern>) {
-    let (mut v, mut tastatur, mut neustart) = (Versuch::default(), None::<Tastatur>, 0);
+    let (mut v, mut tastatur, mut neustart, mut display) = (Versuch::default(), None::<Tastatur>, 0, Display::default());
     while !k.ende.warten(0) {
         let s = k.stand();
         if neustart != k.neustarts.load(Relaxed) {
@@ -826,6 +856,7 @@ fn tastatur_schleife(k: Arc<Kern>) {
         if !s.aktiv(geraete::AZOTH) {
             if let Some(mut t) = tastatur.take() {
                 let _ = t.setzen(&s.w.tastatur, false);
+                display.verlassen(&k, &mut t);
             }
             k.pausieren("Tastatur", &s);
             continue;
@@ -855,7 +886,10 @@ fn tastatur_schleife(k: Arc<Kern>) {
             Ok(())
         }) && k.versuchen("Tastatur", ASUS_LICHT, &mut v, || {
             let t = tastatur.as_mut().unwrap();
-            if s.w.synchron { k.mitspielen("Tastatur", &s, ASUS_LICHT, &s.w.tastatur, SPALTEN, 52.0, |b| t.bild(b)) } else { k.stillhalten(&s, ASUS_LICHT) }
+            if s.w.synchron { k.mitspielen("Tastatur", &s, ASUS_LICHT, &s.w.tastatur, SPALTEN, 52.0, |b| match b {
+                Some(b) => t.bild(b),
+                None => display.bedienen(&k, t),
+            }) } else { k.stillhalten_mit(&s, ASUS_LICHT, || display.bedienen(&k, t)) }
         });
         if !ok {
             tastatur = None;
@@ -863,8 +897,79 @@ fn tastatur_schleife(k: Arc<Kern>) {
         }
     }
     let s = k.stand();
-    if let (Some(t), true) = (&mut tastatur, s.w.synchron) {
-        let _ = t.setzen(&s.w.tastatur, false);
+    if let Some(t) = &mut tastatur {
+        if s.w.synchron {
+            let _ = t.setzen(&s.w.tastatur, false);
+        }
+        display.verlassen(&k, t);
+    }
+}
+
+/// Was der Tastaturthread nebenbei für das Display erledigt.
+#[derive(Default)]
+struct Display {
+    messgeraet: Messgeraet,
+    gemessen: Option<(Anzeige, bool, Instant)>,
+    akku: Option<Instant>,
+    /// Frostwave hat das Display übernommen
+    bedient: bool,
+}
+
+impl Display {
+    /// Alle zwei Sekunden messen und zeigen, nach einer Änderung der Einstellungen sofort.
+    fn bedienen(&mut self, k: &Kern, t: &mut Tastatur) -> Ergebnis<()> {
+        if let Some(daten) = k.film.lock().unwrap().take() {
+            self.film(k, t, &daten);
+        }
+        let s = k.stand();
+        let (a, abwesend) = (&s.k.anzeige, k.abwesend.load(Relaxed));
+        if self.gemessen.as_ref().is_some_and(|(alt, weg, seit)| seit.elapsed() < Duration::from_secs(2) && alt == a && *weg == abwesend) {
+            return Ok(());
+        }
+        self.gemessen = Some((a.clone(), abwesend, Instant::now()));
+        if self.akku.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) {
+            self.akku = Some(Instant::now());
+            if let Some(akku) = t.akku() {
+                k.status.lock().unwrap().akku = Some(akku);
+            }
+        }
+        if !a.steuern {
+            self.verlassen(k, t);
+            return Ok(());
+        }
+        let (cpu, akku) = { let s = k.status.lock().unwrap(); (s.cpu, s.akku) };
+        let werte: Vec<(usize, Option<i32>)> = if a.inhalt == Inhalt::Systemwerte { a.werte.iter().map(|&n| (n, self.messgeraet.messen(n, cpu))).collect() } else { vec![] };
+        k.status.lock().unwrap().anzeige = werte.clone();
+        if !std::mem::replace(&mut self.bedient, true) {
+            k.log(tx("Tastatur: Display wird mit Werten versorgt", "Keyboard: display is being updated"));
+        }
+        t.anzeigen(!(abwesend && a.aus_bei_abwesenheit), a.helligkeit, anzeige::paket(a, &werte, akku))
+    }
+
+    fn film(&mut self, k: &Kern, t: &mut Tastatur, daten: &[u8]) {
+        let zeit = Instant::now();
+        let melden = |s: Filmstand| k.status.lock().unwrap().film = s;
+        match t.film_senden(daten, |anteil| { melden(Filmstand::Laeuft(anteil)); !k.ende.warten(0) }) {
+            Ok(()) => {
+                let _ = fs::write(k.filmdatei(), daten);
+                k.log(&tf!("Tastatur: Animation übertragen ({} kB in {:.0} s)", "Keyboard: animation transferred ({} kB in {:.0} s)", daten.len() / 1024, zeit.elapsed().as_secs_f64()));
+                melden(Filmstand::Fertig);
+            }
+            Err(e) => {
+                k.log(&tf!("FEHLER Tastatur: Animation nicht übertragen: {e}", "ERROR Keyboard: animation not transferred: {e}"));
+                melden(Filmstand::Fehler(e));
+            }
+        }
+        self.gemessen = None;
+    }
+
+    /// Ohne Frostwave blieben die letzten Werte stehen, deshalb zeigt das Display dann eine Animation.
+    fn verlassen(&mut self, k: &Kern, t: &mut Tastatur) {
+        if std::mem::take(&mut self.bedient) {
+            let a = &k.stand().k.anzeige;
+            let zuletzt = if a.inhalt == Inhalt::Eigene { anzeige::EIGENES_BILD.to_vec() } else { anzeige::animation(a.animation) };
+            let _ = t.anzeigen(true, a.helligkeit, Some(zuletzt));
+        }
     }
 }
 
@@ -902,7 +1007,7 @@ fn lampen_schleife(k: Arc<Kern>) {
             if offen.is_empty() { Err(tx("wartet auf das Gerät", "waiting for the device").into()) } else { Ok(()) }
         }) && k.versuchen(WER, 0, &mut v, || {
             let ms = offen.iter().fold(40.0, |m: f64, o| m.max(o.2.ms));
-            k.mitspielen(WER, &s, 0, &s.w.weitere, lamparray::SPALTEN, ms, |b| offen.iter_mut().try_for_each(|(_, a, l)| l.bild(b, a.merkmal)))
+            k.mitspielen(WER, &s, 0, &s.w.weitere, lamparray::SPALTEN, ms, |b| b.map_or(Ok(()), |b| offen.iter_mut().try_for_each(|(_, a, l)| l.bild(b, a.merkmal))))
         });
         if !ok {
             offen.clear();
@@ -937,7 +1042,7 @@ fn openrgb_schleife(k: Arc<Kern>) {
                 k.ende.warten(1500);
                 return o.liste_pruefen();
             }
-            k.mitspielen(WER, &s, 0, &s.w.weitere, lamparray::SPALTEN, 40.0, |b| o.bild(b))
+            k.mitspielen(WER, &s, 0, &s.w.weitere, lamparray::SPALTEN, 40.0, |b| b.map_or(Ok(()), |b| o.bild(b)))
         });
         if !ok {
             verbindung = None;
@@ -955,8 +1060,13 @@ impl Kern {
 
     /// Das Gerät spielt selbst; warten, bis sich etwas ändert.
     fn stillhalten(&self, s: &Stand, konflikt: u32) -> Ergebnis<()> {
+        self.stillhalten_mit(s, konflikt, || Ok(()))
+    }
+    fn stillhalten_mit(&self, s: &Stand, konflikt: u32, mut nebenbei: impl FnMut() -> Ergebnis<()>) -> Ergebnis<()> {
         let neustart = self.neustarts.load(Relaxed);
-        while !self.ende.warten(500) && self.nr.load(Relaxed) == s.nr && self.neustarts.load(Relaxed) == neustart && self.herstellerprogramme.load(Relaxed) & konflikt == 0 {}
+        while !self.ende.warten(500) && self.nr.load(Relaxed) == s.nr && self.neustarts.load(Relaxed) == neustart && self.herstellerprogramme.load(Relaxed) & konflikt == 0 {
+            nebenbei()?;
+        }
         Ok(())
     }
 }
