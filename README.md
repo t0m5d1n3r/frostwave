@@ -1,98 +1,142 @@
-<div align="center">
+<p align="center">
+  <a href="https://github.com/t0m5d1n3r/frostwave/releases/latest"><img src="bilder/banner-en.png" width="100%" alt="Frostwave: fans, pump and lights. One tiny app instead of three."></a>
+</p>
 
-<img src="bilder/logo.png" width="128" alt="Frostwave">
+<p align="center">
+  <a href="https://github.com/t0m5d1n3r/frostwave/releases/latest"><img src="https://img.shields.io/github/v/release/t0m5d1n3r/frostwave?style=for-the-badge&label=release&color=14a9ef&labelColor=0b1026" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/Windows-11-3f8cf3?style=for-the-badge&labelColor=0b1026" alt="Windows 11">
+  <img src="https://img.shields.io/badge/made%20with-Rust-5a6ff4?style=for-the-badge&logo=rust&logoColor=white&labelColor=0b1026" alt="Made with Rust">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--2.0--or--later-6a55f5?style=for-the-badge&labelColor=0b1026" alt="License: GPL-2.0-or-later"></a>
+</p>
 
-# Frostwave
+<p align="center">
+  <b>English</b> &nbsp;·&nbsp; <a href="README.de.md">Deutsch</a>
+</p>
 
-**Lüfter, Pumpe und Licht. Ein Programm statt drei.**
+<p align="center">
+  <a href="https://github.com/t0m5d1n3r/frostwave/releases/latest/download/Frostwave-Setup.exe"><img src="bilder/download-en.png" width="300" alt="Download for Windows"></a>
+</p>
 
-Frostwave ersetzt L-Connect 3, AI Suite 3 und Armoury Crate durch eine einzige Datei mit 1,5 MB.<br>
-Es merkt, wenn du spielst, und dreht die Kühlung auf. Danach wird es wieder leise.
+<p align="center">
+  <a href="#-highlights">Highlights</a> ·
+  <a href="#-ten-looks-or-your-own">Skins</a> ·
+  <a href="#-hardware">Hardware</a> ·
+  <a href="#-install">Install</a> ·
+  <a href="#-build-from-source">Build</a>
+</p>
 
-[**⬇ Installer herunterladen**](https://github.com/t0m5d1n3r/frostwave/releases/latest) · [Funktionen](#was-es-kann) · [Hardware](#welche-hardware) · [Selbst bauen](#selbst-bauen)
+---
 
-<img src="bilder/uebersicht.jpg" width="860" alt="Übersicht mit Temperatur, Drehzahlen und Profilen">
+**Frostwave replaces L-Connect 3, AI Suite 3 and Armoury Crate on one very specific PC.** It notices when you start a game, turns up the cooling and goes quiet again afterwards.
 
-</div>
+> [!IMPORTANT]
+> Frostwave talks directly to hardware and was built for the [devices listed below](#-hardware). Nothing else has been tested. The app itself is currently in German.
 
-> **In English:** Frostwave is a tiny native Windows tool (Rust, Direct2D, no runtime) that controls Lian Li wireless fans, the water pump and all RGB lighting of one specific setup: ROG Crosshair VIII Dark Hero, G.Skill RGB memory and the ROG Azoth keyboard. It detects running games and adjusts the cooling. The user interface is in German.
+## ⚡ Highlights
 
-## Was es kann
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🎮 Knows when you play</h3>
+      Start a game: fans go to 1200 rpm, the pump to 60 %. Quit it: everything returns to where it was. You can change these values, even for each game.
+    </td>
+    <td width="50%" valign="top">
+      <h3>🌡️ Cools your way</h3>
+      Four profiles from quiet to full power, plus draggable temperature curves for fans and pump.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>🛡️ Throttle guard</h3>
+      At 90 °C everything goes to maximum. It steps down slowly after a few minutes, so the fans don't keep surging.
+    </td>
+    <td valign="top">
+      <h3>🪶 Really small</h3>
+      One 1.5 MB file that draws its own interface. No browser engine, no runtime, no driver of its own.
+    </td>
+  </tr>
+</table>
 
-🎮 **Spiele erkennen.** Startet ein Spiel, laufen die Lüfter mit 1200 U/min und die Pumpe mit 60 %. Endet es, kommt der vorherige Zustand zurück. Die Werte sind frei wählbar, auch für jedes Spiel einzeln.
+### 🌈 One wave through the whole case
 
-🌡️ **Kühlen nach Plan.** Es gibt die Profile Automatik, Leise, Leistung und Manuell, dazu Temperaturkurven für Lüfter und Pumpe.
+Fans, motherboard, RGB headers, memory and keyboard show the same effect in sync. Choose from 22 effects.
 
-🛡️ **Drosselschutz.** Erreicht der Prozessor 90 °C, geht alles auf Maximum. Zurück geht es erst nach einigen Minuten und in Stufen, damit die Lüfter nicht ständig auf und ab heulen.
+<p align="center"><img src="bilder/licht.svg" width="100%" alt="Animation: one colour wave runs through fans, memory and keyboard"></p>
 
-🌈 **Licht im Gleichtakt.** Lüfter, Mainboard, RGB-Anschlüsse, RAM und Tastatur zeigen denselben Effekt synchron. Zur Wahl stehen 22 Effekte, von der Farbwelle bis zum Herzschlag.
+## 🎨 Ten looks, or your own
 
-🎨 **Zehn Skins und dein eigenes Bild.** Lade ein Foto, und Frostwave passt Zuschnitt, Farben und Lesbarkeit selbst an.
+Velvet, steel, synthwave, northern lights and more. Or load your own picture: Frostwave crops it, picks matching colours and keeps the text readable.
 
-⌨️ **Tastenkürzel.** `Strg`+`Alt`+`F5` bis `F8` wechseln das Profil, `F9` schaltet das Licht.
+<p align="center"><img src="bilder/skins.webp" width="100%" alt="Animation: Frostwave switching between its ten skins"></p>
 
-<div align="center"><img src="bilder/skins.jpg" width="860" alt="Die zehn mitgelieferten Skins"></div>
+## 📊 Measured, not promised
 
-## Warum so klein?
-
-Leistung hatte Vorrang vor allem anderen. Das Programm ist in Rust geschrieben und zeichnet seine Oberfläche selbst. Es braucht keinen Browser, keine Laufzeitumgebung und keinen eigenen Treiber.
-
-| Gemessen auf dem Entwicklungsrechner | |
+| | On the development PC |
 |---|---|
-| Installer und Programm zusammen | 1,5 MB |
-| Fenster öffnen | rund 0,1 s |
-| Arbeitsspeicher bei offenem Fenster | rund 30 MB |
-| Prozessor bei laufender Farbwelle auf allen Geräten | unter 2 % der Gesamtleistung (8 Threads) |
+| Installer and app together | **1.5 MB** |
+| Opening the window | **about 0.1 s** |
+| Memory with the window open | **about 30 MB** |
+| CPU with a colour wave on all devices | **under 2 %** of total capacity (8 threads) |
 
-## Welche Hardware
+## 🔧 Hardware
 
-Frostwave ist für einen bestimmten PC entstanden. Auf anderen Geräten ist es **nicht getestet**.
-
-| Gerät | Funktion |
+| Device | What Frostwave controls |
 |---|---|
-| ASUS ROG Crosshair VIII Dark Hero | Pumpe, Temperatur, Aura-Licht, zwei RGB- und zwei ARGB-Anschlüsse |
-| Lian-Li-Funklüfter der CL-Reihe | Drehzahl und Licht über den Funkcontroller |
-| G.Skill-RGB-Arbeitsspeicher | Licht |
-| ASUS ROG Azoth | Licht (Tastenanordnung ISO) |
+| **ASUS ROG Crosshair VIII Dark Hero** | Pump, temperature, Aura lighting, two RGB and two ARGB headers |
+| **Lian Li wireless fans, CL series** | Speed and lighting through the wireless controller |
+| **G.Skill RGB memory** | Lighting |
+| **ASUS ROG Azoth** | Lighting (ISO layout) |
 
-Auf einem anderen Mainboard bleibt die Pumpensteuerung abgeschaltet, denn die Belegung des Lüfterchips unterscheidet sich von Modell zu Modell.
+On any other motherboard, pump control stays off, because the fan chip is wired differently on every model.
 
-## Installieren
+## 📦 Install
 
-<img align="right" src="bilder/installer.jpg" width="330" alt="Installer">
+<img align="right" src="bilder/installer.jpg" width="340" alt="Frostwave installer">
 
-1. [`Frostwave-Setup.exe`](https://github.com/t0m5d1n3r/frostwave/releases/latest) herunterladen und starten.
-2. Auswählen, ob Frostwave bei der Anmeldung starten soll, und auf **Installieren** klicken.
-3. L-Connect, AI Suite und Armoury Crate beenden oder deinstallieren. Sonst steuern zwei Programme dieselben Geräte.
+1. Download [**Frostwave-Setup.exe**](https://github.com/t0m5d1n3r/frostwave/releases/latest/download/Frostwave-Setup.exe) and run it.
+2. Choose autostart and shortcuts, then click **Installieren**.
+3. Close or uninstall L-Connect, AI Suite and Armoury Crate. Otherwise two apps fight over the same devices.
 
-Die Datei ist nicht signiert, deshalb kann Windows beim ersten Start warnen. Administratorrechte sind nötig, weil Lüfterchip und BIOS-Schnittstelle nur damit erreichbar sind.
-
-**Entfernen:** Einstellungen → Apps → Frostwave → Deinstallieren. Lüfter, Pumpe und Licht laufen dann wieder mit den Einstellungen von Mainboard und Geräten. Deine Frostwave-Einstellungen bleiben auf Wunsch erhalten.
+To remove it, go to Settings → Apps → Frostwave. You can keep your settings.
 
 <br clear="right">
 
-## Sicherheit geht vor
+> [!NOTE]
+> The file is not signed, so Windows may warn you the first time. Administrator rights are required to reach the fan chip and the BIOS interface.
 
-- Bleibt die Pumpe stehen, greift der Pumpenschutz.
-- Beim Beenden stellt Frostwave die normalen Werte der Geräte wieder her.
-- Trotzdem gilt: Das Programm greift direkt auf Hardware zu. **Du benutzt es auf eigene Gefahr.** Behalte nach dem ersten Start die Temperaturen im Blick.
+<details>
+<summary><b>Keyboard shortcuts</b></summary>
+<br>
 
-## Selbst bauen
+| Keys | Action |
+|---|---|
+| `Ctrl` + `Alt` + `F5` … `F8` | Profile: automatic, quiet, performance, manual |
+| `Ctrl` + `Alt` + `F9` | Lights on or off |
 
-```
+</details>
+
+<details>
+<summary><b>How safe is it?</b></summary>
+<br>
+
+If the pump stops, the pump protection steps in. When you quit, Frostwave restores the devices' normal values. Still, **use it at your own risk** and keep an eye on temperatures after the first start.
+
+</details>
+
+## 🦀 Build from source
+
+```sh
 git clone https://github.com/t0m5d1n3r/frostwave
 cd frostwave
 cargo build --release
 ```
 
-Gebaut wird mit Rust für `x86_64-pc-windows-gnu`; dafür muss `dlltool.exe` im Suchpfad liegen. Der Installer ist dasselbe Programm: Kopiere `Frostwave.exe` und nenne die Kopie `Frostwave-Setup.exe`.
+The project is built with the `x86_64-pc-windows-gnu` target, which needs `dlltool.exe` in your path. The installer is the same program: copy `Frostwave.exe` and name the copy `Frostwave-Setup.exe`. `cargo test` runs without real devices.
 
-`cargo test` prüft Regelung, Farben und Datenformate ohne echte Geräte.
+## 💙 Credits
 
-## Quellen und Lizenz
+- [OpenRGB](https://openrgb.org): LED numbers of the ROG Azoth (GPL-2.0-or-later).
+- [tinyuz](https://github.com/sisong/tinyuz): the format used for fan animations. The encoder here is an independent implementation.
+- The wireless fan protocol was worked out by examining the vendor's software, so the fans can run without it. No vendor code or files are included.
 
-- Die LED-Nummern der ROG Azoth stammen aus [OpenRGB](https://openrgb.org) (GPL-2.0-or-later).
-- Das Datenformat der Lüfteranimationen ist [tinyuz](https://github.com/sisong/tinyuz). Der Encoder hier ist eine eigene Umsetzung.
-- Das Funkprotokoll der Lüfter wurde durch Untersuchen der Herstellersoftware ermittelt, damit die Lüfter auch ohne sie funktionieren. Code oder Dateien der Hersteller sind hier nicht enthalten.
-
-Frostwave steht unter der [GPL-2.0-or-later](LICENSE). Es ist ein privates Projekt und hat keine Verbindung zu ASUS, Lian Li oder G.Skill. Alle Marken gehören ihren Inhabern.
+Frostwave is licensed under [GPL-2.0-or-later](LICENSE). It is a private project with no connection to ASUS, Lian Li or G.Skill. All trademarks belong to their owners.

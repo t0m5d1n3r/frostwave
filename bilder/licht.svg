@@ -1,0 +1,207 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 240" role="img" aria-label="Lian Li, G.Skill, ROG Azoth">
+<style>circle,rect{animation:w 5s linear infinite}.g,.h{animation:none}.g{fill:#0b0f22;stroke:#2a3360}.h{fill:#070a1c;stroke:#232b52}text{font:600 15px 'Segoe UI',system-ui,sans-serif;fill:#9fb0d8;text-anchor:middle}
+@keyframes w{0%,100%{fill:#ff0091}33%{fill:#8c00ff}50%{fill:#2b6bff}67%{fill:#8c00ff}}@media(prefers-reduced-motion:reduce){circle,rect{animation-play-state:paused}}</style>
+<rect class="h" x=".5" y=".5" width="999" height="239" rx="22"/>
+<rect class='g' x='33' y='38' width='144' height='144' rx='22'/>
+<circle cx='163' cy='110' r='5.2' style="animation-delay:-4.19s"/>
+<circle cx='161' cy='125' r='5.2' style="animation-delay:-4.19s"/>
+<circle cx='155.2' cy='139' r='5.2' style="animation-delay:-4.22s"/>
+<circle cx='146' cy='151' r='5.2' style="animation-delay:-4.27s"/>
+<circle cx='134' cy='160.2' r='5.2' style="animation-delay:-4.33s"/>
+<circle cx='120' cy='166' r='5.2' style="animation-delay:-4.40s"/>
+<circle cx='105' cy='168' r='5.2' style="animation-delay:-4.48s"/>
+<circle cx='90' cy='166' r='5.2' style="animation-delay:-4.55s"/>
+<circle cx='76' cy='160.2' r='5.2' style="animation-delay:-4.62s"/>
+<circle cx='64' cy='151' r='5.2' style="animation-delay:-4.68s"/>
+<circle cx='54.8' cy='139' r='5.2' style="animation-delay:-4.73s"/>
+<circle cx='49' cy='125' r='5.2' style="animation-delay:-4.76s"/>
+<circle cx='47' cy='110' r='5.2' style="animation-delay:-4.77s"/>
+<circle cx='49' cy='95' r='5.2' style="animation-delay:-4.76s"/>
+<circle cx='54.8' cy='81' r='5.2' style="animation-delay:-4.73s"/>
+<circle cx='64' cy='69' r='5.2' style="animation-delay:-4.68s"/>
+<circle cx='76' cy='59.8' r='5.2' style="animation-delay:-4.62s"/>
+<circle cx='90' cy='54' r='5.2' style="animation-delay:-4.55s"/>
+<circle cx='105' cy='52' r='5.2' style="animation-delay:-4.48s"/>
+<circle cx='120' cy='54' r='5.2' style="animation-delay:-4.40s"/>
+<circle cx='134' cy='59.8' r='5.2' style="animation-delay:-4.33s"/>
+<circle cx='146' cy='69' r='5.2' style="animation-delay:-4.27s"/>
+<circle cx='155.2' cy='81' r='5.2' style="animation-delay:-4.22s"/>
+<circle cx='161' cy='95' r='5.2' style="animation-delay:-4.19s"/>
+<circle cx='129' cy='110' r='5.2' style="animation-delay:-4.36s"/>
+<circle cx='122' cy='127' r='5.2' style="animation-delay:-4.39s"/>
+<circle cx='105' cy='134' r='5.2' style="animation-delay:-4.48s"/>
+<circle cx='88' cy='127' r='5.2' style="animation-delay:-4.56s"/>
+<circle cx='81' cy='110' r='5.2' style="animation-delay:-4.60s"/>
+<circle cx='88' cy='93' r='5.2' style="animation-delay:-4.56s"/>
+<circle cx='105' cy='86' r='5.2' style="animation-delay:-4.48s"/>
+<circle cx='122' cy='93' r='5.2' style="animation-delay:-4.39s"/>
+<rect class='g' x='198' y='38' width='144' height='144' rx='22'/>
+<circle cx='328' cy='110' r='5.2' style="animation-delay:-3.36s"/>
+<circle cx='326' cy='125' r='5.2' style="animation-delay:-3.37s"/>
+<circle cx='320.2' cy='139' r='5.2' style="animation-delay:-3.40s"/>
+<circle cx='311' cy='151' r='5.2' style="animation-delay:-3.44s"/>
+<circle cx='299' cy='160.2' r='5.2' style="animation-delay:-3.51s"/>
+<circle cx='285' cy='166' r='5.2' style="animation-delay:-3.57s"/>
+<circle cx='270' cy='168' r='5.2' style="animation-delay:-3.65s"/>
+<circle cx='255' cy='166' r='5.2' style="animation-delay:-3.73s"/>
+<circle cx='241' cy='160.2' r='5.2' style="animation-delay:-3.80s"/>
+<circle cx='229' cy='151' r='5.2' style="animation-delay:-3.86s"/>
+<circle cx='219.8' cy='139' r='5.2' style="animation-delay:-3.90s"/>
+<circle cx='214' cy='125' r='5.2' style="animation-delay:-3.93s"/>
+<circle cx='212' cy='110' r='5.2' style="animation-delay:-3.94s"/>
+<circle cx='214' cy='95' r='5.2' style="animation-delay:-3.93s"/>
+<circle cx='219.8' cy='81' r='5.2' style="animation-delay:-3.90s"/>
+<circle cx='229' cy='69' r='5.2' style="animation-delay:-3.86s"/>
+<circle cx='241' cy='59.8' r='5.2' style="animation-delay:-3.80s"/>
+<circle cx='255' cy='54' r='5.2' style="animation-delay:-3.73s"/>
+<circle cx='270' cy='52' r='5.2' style="animation-delay:-3.65s"/>
+<circle cx='285' cy='54' r='5.2' style="animation-delay:-3.57s"/>
+<circle cx='299' cy='59.8' r='5.2' style="animation-delay:-3.51s"/>
+<circle cx='311' cy='69' r='5.2' style="animation-delay:-3.44s"/>
+<circle cx='320.2' cy='81' r='5.2' style="animation-delay:-3.40s"/>
+<circle cx='326' cy='95' r='5.2' style="animation-delay:-3.37s"/>
+<circle cx='294' cy='110' r='5.2' style="animation-delay:-3.53s"/>
+<circle cx='287' cy='127' r='5.2' style="animation-delay:-3.57s"/>
+<circle cx='270' cy='134' r='5.2' style="animation-delay:-3.65s"/>
+<circle cx='253' cy='127' r='5.2' style="animation-delay:-3.73s"/>
+<circle cx='246' cy='110' r='5.2' style="animation-delay:-3.77s"/>
+<circle cx='253' cy='93' r='5.2' style="animation-delay:-3.73s"/>
+<circle cx='270' cy='86' r='5.2' style="animation-delay:-3.65s"/>
+<circle cx='287' cy='93' r='5.2' style="animation-delay:-3.57s"/>
+<rect class='g' x='363' y='38' width='144' height='144' rx='22'/>
+<circle cx='493' cy='110' r='5.2' style="animation-delay:-2.54s"/>
+<circle cx='491' cy='125' r='5.2' style="animation-delay:-2.54s"/>
+<circle cx='485.2' cy='139' r='5.2' style="animation-delay:-2.57s"/>
+<circle cx='476' cy='151' r='5.2' style="animation-delay:-2.62s"/>
+<circle cx='464' cy='160.2' r='5.2' style="animation-delay:-2.68s"/>
+<circle cx='450' cy='166' r='5.2' style="animation-delay:-2.75s"/>
+<circle cx='435' cy='168' r='5.2' style="animation-delay:-2.83s"/>
+<circle cx='420' cy='166' r='5.2' style="animation-delay:-2.90s"/>
+<circle cx='406' cy='160.2' r='5.2' style="animation-delay:-2.97s"/>
+<circle cx='394' cy='151' r='5.2' style="animation-delay:-3.03s"/>
+<circle cx='384.8' cy='139' r='5.2' style="animation-delay:-3.08s"/>
+<circle cx='379' cy='125' r='5.2' style="animation-delay:-3.11s"/>
+<circle cx='377' cy='110' r='5.2' style="animation-delay:-3.12s"/>
+<circle cx='379' cy='95' r='5.2' style="animation-delay:-3.11s"/>
+<circle cx='384.8' cy='81' r='5.2' style="animation-delay:-3.08s"/>
+<circle cx='394' cy='69' r='5.2' style="animation-delay:-3.03s"/>
+<circle cx='406' cy='59.8' r='5.2' style="animation-delay:-2.97s"/>
+<circle cx='420' cy='54' r='5.2' style="animation-delay:-2.90s"/>
+<circle cx='435' cy='52' r='5.2' style="animation-delay:-2.83s"/>
+<circle cx='450' cy='54' r='5.2' style="animation-delay:-2.75s"/>
+<circle cx='464' cy='59.8' r='5.2' style="animation-delay:-2.68s"/>
+<circle cx='476' cy='69' r='5.2' style="animation-delay:-2.62s"/>
+<circle cx='485.2' cy='81' r='5.2' style="animation-delay:-2.57s"/>
+<circle cx='491' cy='95' r='5.2' style="animation-delay:-2.54s"/>
+<circle cx='459' cy='110' r='5.2' style="animation-delay:-2.71s"/>
+<circle cx='452' cy='127' r='5.2' style="animation-delay:-2.74s"/>
+<circle cx='435' cy='134' r='5.2' style="animation-delay:-2.83s"/>
+<circle cx='418' cy='127' r='5.2' style="animation-delay:-2.91s"/>
+<circle cx='411' cy='110' r='5.2' style="animation-delay:-2.95s"/>
+<circle cx='418' cy='93' r='5.2' style="animation-delay:-2.91s"/>
+<circle cx='435' cy='86' r='5.2' style="animation-delay:-2.83s"/>
+<circle cx='452' cy='93' r='5.2' style="animation-delay:-2.74s"/>
+<rect class='g' x='527' y='38' width='18' height='144' rx='6'/>
+<rect x='536' y='52' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-2.32s"/>
+<rect x='536' y='68.6' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-2.32s"/>
+<rect x='536' y='85.2' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-2.32s"/>
+<rect x='536' y='101.8' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-2.32s"/>
+<rect x='536' y='118.4' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-2.32s"/>
+<rect x='536' y='135' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-2.32s"/>
+<rect x='536' y='151.6' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-2.32s"/>
+<rect x='536' y='168.2' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-2.32s"/>
+<rect class='g' x='555' y='38' width='18' height='144' rx='6'/>
+<rect x='564' y='52' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-2.18s"/>
+<rect x='564' y='68.6' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-2.18s"/>
+<rect x='564' y='85.2' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-2.18s"/>
+<rect x='564' y='101.8' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-2.18s"/>
+<rect x='564' y='118.4' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-2.18s"/>
+<rect x='564' y='135' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-2.18s"/>
+<rect x='564' y='151.6' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-2.18s"/>
+<rect x='564' y='168.2' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-2.18s"/>
+<rect class='g' x='583' y='38' width='18' height='144' rx='6'/>
+<rect x='592' y='52' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-2.04s"/>
+<rect x='592' y='68.6' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-2.04s"/>
+<rect x='592' y='85.2' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-2.04s"/>
+<rect x='592' y='101.8' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-2.04s"/>
+<rect x='592' y='118.4' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-2.04s"/>
+<rect x='592' y='135' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-2.04s"/>
+<rect x='592' y='151.6' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-2.04s"/>
+<rect x='592' y='168.2' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-2.04s"/>
+<rect class='g' x='611' y='38' width='18' height='144' rx='6'/>
+<rect x='620' y='52' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-1.90s"/>
+<rect x='620' y='68.6' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-1.90s"/>
+<rect x='620' y='85.2' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-1.90s"/>
+<rect x='620' y='101.8' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-1.90s"/>
+<rect x='620' y='118.4' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-1.90s"/>
+<rect x='620' y='135' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-1.90s"/>
+<rect x='620' y='151.6' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-1.90s"/>
+<rect x='620' y='168.2' width='8' height='13' rx='2' transform='translate(-4 -6)' style="animation-delay:-1.90s"/>
+<rect class='g' x='652' y='38' width='324' height='144' rx='16'/>
+<rect x='664' y='50' width='17' height='19' rx='4' style="animation-delay:-1.68s"/>
+<rect x='686' y='50' width='17' height='19' rx='4' style="animation-delay:-1.57s"/>
+<rect x='708' y='50' width='17' height='19' rx='4' style="animation-delay:-1.46s"/>
+<rect x='730' y='50' width='17' height='19' rx='4' style="animation-delay:-1.35s"/>
+<rect x='752' y='50' width='17' height='19' rx='4' style="animation-delay:-1.24s"/>
+<rect x='774' y='50' width='17' height='19' rx='4' style="animation-delay:-1.13s"/>
+<rect x='796' y='50' width='17' height='19' rx='4' style="animation-delay:-1.02s"/>
+<rect x='818' y='50' width='17' height='19' rx='4' style="animation-delay:-0.91s"/>
+<rect x='840' y='50' width='17' height='19' rx='4' style="animation-delay:-0.80s"/>
+<rect x='862' y='50' width='17' height='19' rx='4' style="animation-delay:-0.69s"/>
+<rect x='884' y='50' width='17' height='19' rx='4' style="animation-delay:-0.58s"/>
+<rect x='906' y='50' width='17' height='19' rx='4' style="animation-delay:-0.47s"/>
+<rect x='928' y='50' width='17' height='19' rx='4' style="animation-delay:-0.36s"/>
+<rect x='950' y='50' width='17' height='19' rx='4' style="animation-delay:-0.25s"/>
+<rect x='664' y='75' width='17' height='19' rx='4' style="animation-delay:-1.68s"/>
+<rect x='686' y='75' width='17' height='19' rx='4' style="animation-delay:-1.57s"/>
+<rect x='708' y='75' width='17' height='19' rx='4' style="animation-delay:-1.46s"/>
+<rect x='730' y='75' width='17' height='19' rx='4' style="animation-delay:-1.35s"/>
+<rect x='752' y='75' width='17' height='19' rx='4' style="animation-delay:-1.24s"/>
+<rect x='774' y='75' width='17' height='19' rx='4' style="animation-delay:-1.13s"/>
+<rect x='796' y='75' width='17' height='19' rx='4' style="animation-delay:-1.02s"/>
+<rect x='818' y='75' width='17' height='19' rx='4' style="animation-delay:-0.91s"/>
+<rect x='840' y='75' width='17' height='19' rx='4' style="animation-delay:-0.80s"/>
+<rect x='862' y='75' width='17' height='19' rx='4' style="animation-delay:-0.69s"/>
+<rect x='884' y='75' width='17' height='19' rx='4' style="animation-delay:-0.58s"/>
+<rect x='906' y='75' width='17' height='19' rx='4' style="animation-delay:-0.47s"/>
+<rect x='928' y='75' width='17' height='19' rx='4' style="animation-delay:-0.36s"/>
+<rect x='950' y='75' width='17' height='19' rx='4' style="animation-delay:-0.25s"/>
+<rect x='664' y='100' width='17' height='19' rx='4' style="animation-delay:-1.68s"/>
+<rect x='686' y='100' width='17' height='19' rx='4' style="animation-delay:-1.57s"/>
+<rect x='708' y='100' width='17' height='19' rx='4' style="animation-delay:-1.46s"/>
+<rect x='730' y='100' width='17' height='19' rx='4' style="animation-delay:-1.35s"/>
+<rect x='752' y='100' width='17' height='19' rx='4' style="animation-delay:-1.24s"/>
+<rect x='774' y='100' width='17' height='19' rx='4' style="animation-delay:-1.13s"/>
+<rect x='796' y='100' width='17' height='19' rx='4' style="animation-delay:-1.02s"/>
+<rect x='818' y='100' width='17' height='19' rx='4' style="animation-delay:-0.91s"/>
+<rect x='840' y='100' width='17' height='19' rx='4' style="animation-delay:-0.80s"/>
+<rect x='862' y='100' width='17' height='19' rx='4' style="animation-delay:-0.69s"/>
+<rect x='884' y='100' width='17' height='19' rx='4' style="animation-delay:-0.58s"/>
+<rect x='906' y='100' width='17' height='19' rx='4' style="animation-delay:-0.47s"/>
+<rect x='928' y='100' width='17' height='19' rx='4' style="animation-delay:-0.36s"/>
+<rect x='950' y='100' width='17' height='19' rx='4' style="animation-delay:-0.25s"/>
+<rect x='664' y='125' width='17' height='19' rx='4' style="animation-delay:-1.68s"/>
+<rect x='686' y='125' width='17' height='19' rx='4' style="animation-delay:-1.57s"/>
+<rect x='708' y='125' width='17' height='19' rx='4' style="animation-delay:-1.46s"/>
+<rect x='730' y='125' width='17' height='19' rx='4' style="animation-delay:-1.35s"/>
+<rect x='752' y='125' width='17' height='19' rx='4' style="animation-delay:-1.24s"/>
+<rect x='774' y='125' width='17' height='19' rx='4' style="animation-delay:-1.13s"/>
+<rect x='796' y='125' width='17' height='19' rx='4' style="animation-delay:-1.02s"/>
+<rect x='818' y='125' width='17' height='19' rx='4' style="animation-delay:-0.91s"/>
+<rect x='840' y='125' width='17' height='19' rx='4' style="animation-delay:-0.80s"/>
+<rect x='862' y='125' width='17' height='19' rx='4' style="animation-delay:-0.69s"/>
+<rect x='884' y='125' width='17' height='19' rx='4' style="animation-delay:-0.58s"/>
+<rect x='906' y='125' width='17' height='19' rx='4' style="animation-delay:-0.47s"/>
+<rect x='928' y='125' width='17' height='19' rx='4' style="animation-delay:-0.36s"/>
+<rect x='950' y='125' width='17' height='19' rx='4' style="animation-delay:-0.25s"/>
+<rect x='664' y='150' width='17' height='19' rx='4' style="animation-delay:-1.68s"/>
+<rect x='686' y='150' width='17' height='19' rx='4' style="animation-delay:-1.57s"/>
+<rect x='708' y='150' width='17' height='19' rx='4' style="animation-delay:-1.46s"/>
+<rect x='730' y='150' width='17' height='19' rx='4' style="animation-delay:-1.35s"/>
+<rect x='740' y='150' width='106' height='19' rx='4' style="animation-delay:-1.30s"/>
+<rect x='862' y='150' width='17' height='19' rx='4' style="animation-delay:-0.69s"/>
+<rect x='884' y='150' width='17' height='19' rx='4' style="animation-delay:-0.58s"/>
+<rect x='906' y='150' width='17' height='19' rx='4' style="animation-delay:-0.47s"/>
+<rect x='928' y='150' width='17' height='19' rx='4' style="animation-delay:-0.36s"/>
+<rect x='950' y='150' width='17' height='19' rx='4' style="animation-delay:-0.25s"/>
+<text x="270" y="214">Lian Li</text><text x="578" y="214">G.Skill</text><text x="814" y="214">ROG Azoth</text></svg>
