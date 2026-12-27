@@ -87,6 +87,7 @@ pub fn name(deutsch: &str) -> &str {
         "Regentropfen" => "Raindrops",
         "Pumpe" => "Pump",
         "Lüfter" => "Fans",
+        "Neue Lüfter" => "New fans",
         "Tastatur" => "Keyboard",
         "RAM-LEDs" => "Memory LEDs",
         "Mainboard-LEDs" => "Motherboard LEDs",

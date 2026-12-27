@@ -659,6 +659,22 @@ unsafe fn auftrag(h: HWND) {
         }
         return;
     }
+    if auftrag == Auftrag::Koppeln {
+        let verbinden = mit(|a| a.fenster.as_ref().and_then(|f| f.ansicht.koppelwahl.as_ref().map(|w| w.1))).flatten().unwrap_or(false);
+        let frage = if verbinden {
+            tx("Diese Lüfter waren mit einem anderen Controller gekoppelt, der gerade nicht zu empfangen ist.\n\nÜbernimm sie nur, wenn es deine sind. Sonst verliert jemand in der Nähe die Steuerung seiner Lüfter.\n\nJetzt mit diesem PC koppeln?", "These fans were paired with another controller that is out of reach right now.\n\nOnly take them over if they are yours. Otherwise someone nearby loses control of their fans.\n\nPair with this PC now?")
+        } else {
+            tx("Frostwave steuert diese Lüfter danach nicht mehr, auch nicht beim Spielen. Wie schnell sie sich dann drehen, bestimmen sie selbst. Achte auf die Temperaturen.\n\nDu kannst sie jederzeit hier wieder koppeln.\n\nJetzt entkoppeln?", "Frostwave will no longer control these fans, not even while you play. They then decide on their own how fast they spin. Keep an eye on the temperatures.\n\nYou can pair them again here at any time.\n\nUnpair now?")
+        };
+        let ja = MessageBoxW(Some(h), &HSTRING::from(frage), w!("Frostwave"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
+        mit(|a| {
+            if let Some(f) = a.fenster.as_mut() {
+                if ja { f.ansicht.koppeln() } else { f.ansicht.koppelwahl = None }
+                f.neu_zeichnen();
+            }
+        });
+        return;
+    }
     if auftrag == Auftrag::Protokoll {
         if let Some(datei) = mit(|a| a.kern.logdatei()) {
             let parameter = weit(&format!("\"{}\"", datei.display()));
@@ -791,6 +807,9 @@ fn bild_ausgeben(datei: &str, seite: usize, skin: usize, hoehe: usize, einzeln: 
                 a.status.geraete.retain(|g| g.id.contains(':'));
                 a.status.gruppen = vec![("hid:1b1c:0c10:0".into(), 1, vec![912]), ("hid:1b1c:0c10:1".into(), 1, vec![905])];
                 (a.status.cpu, a.status.pumpe_upm) = (None, None);
+            }
+            if std::env::args().any(|x| x == "--neu") {
+                a.status.freie = [("9c:41", 3, luefter::Herkunft::Frei), ("07:d2", 1, luefter::Herkunft::Fremd), ("5e:b8", 4, luefter::Herkunft::Belegt)].map(|(n, anzahl, herkunft)| luefter::Freie { name: n.into(), anzahl, herkunft }).to_vec();
             }
             if std::env::args().any(|x| x == "--film") {
                 a.k.anzeige.inhalt = konfig::Inhalt::Eigene;

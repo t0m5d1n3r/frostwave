@@ -75,6 +75,8 @@ Zehn Skins, vom hellen Arktis bis zur Neonstadt bei Nacht. Oder lade dein eigene
 
 Das Setup findet Mainboard, Lüftersteuerungen, RAM, Tastatur und Maus. Du schaltest ein, was Frostwave steuern soll, fertig. Ändern kannst du es jederzeit.
 
+Neue Lian-Li-Funklüfter? Frostwave findet sie und koppelt sie mit einem Klick, ohne L-Connect.
+
 <p align="center"><img src="bilder/setup-de.webp" width="560" alt="Animation des Setups mit Beispielgeräten: suchen, Geräte wählen, Optionen wählen, fertig"></p>
 
 ### Und außerdem
@@ -100,7 +102,8 @@ Das Setup findet Mainboard, Lüftersteuerungen, RAM, Tastatur und Maus. Du schal
 | | Gerät | Lüfter und Pumpe | Licht | Von Anfang an an |
 |:-:|---|---|---|:-:|
 | ✅ | ASUS ROG Crosshair VIII Dark Hero | Pumpe, Temperatur | Mainboard, 2 RGB- und 2 ARGB-Anschlüsse | Ja |
-| ✅ | Lian-Li-Funklüfter der CL-Reihe | Lüfter | Ja | Ja |
+| ✅ | Lian-Li-Funklüfter der CL-Reihe, auch das Koppeln | Lüfter | Ja | Ja |
+| 🧪 | Andere Lian-Li-Funklüfter am selben Controller | Lüfter | Ja | Ja |
 | ✅ | G.Skill-RGB-RAM auf diesem Mainboard | – | Ja | Ja |
 | ✅ | ASUS ROG Azoth, Tastenanordnung ISO, über den Funkempfänger | – | Ja, dazu das Display | Ja |
 | 🧪 | Jede Marke mit [HID LampArray](https://learn.microsoft.com/windows-hardware/design/component-guidelines/dynamic-lighting-devices) (dynamische Beleuchtung in Windows) | – | Ja | Ja |
@@ -141,6 +144,14 @@ Frostwave schreibt nur an Geräte, die es kennt. Ungetestete Kühlung bleibt aus
 <br>
 
 Frostwave erkennt es, kann es aber nicht steuern. Ist es ein RGB-Gerät, installiere [OpenRGB](https://openrgb.org), starte dort den SDK-Server und klicke auf der Seite System auf **Neu suchen**.
+
+</details>
+
+<details>
+<summary><b>Wie kopple ich Lian-Li-Funklüfter?</b></summary>
+<br>
+
+Schließ die Lüfter an den Strom an und beende L-Connect. Auf der Seite System gibt es den Bereich **Lian-Li-Funklüfter**. Neue Lüfter erscheinen dort von selbst; klick auf **Koppeln**. Lüfter, die zu einem anderen, gerade laufenden Controller gehören, lassen sich nicht übernehmen. Ist dieser Controller nicht zu empfangen, fragt Frostwave vorher nach. **Entkoppeln** gibt eine Gruppe wieder frei.
 
 </details>
 
@@ -203,6 +214,7 @@ Das Projekt nutzt das Ziel `x86_64-pc-windows-gnu`, dafür muss `dlltool.exe` im
 - [rog-azoth-oled](https://github.com/awesomehy/rog-azoth-oled), rog-azoth-control und azoth-nn: Befehle für das Display der ROG Azoth
 - [Linux-Kernel](https://kernel.org): Befehle aus corsair-cpro, nzxt-smart2, nzxt-kraken3 und nct6775
 - [ArduinoHidForWindows](https://github.com/microsoft/ArduinoHidForWindows): Aufbau der Berichte von HID LampArray
+- [lian-li-linux](https://github.com/sgtaziz/lian-li-linux): Ablauf beim Koppeln der Funklüfter
 - [tinyuz](https://github.com/sisong/tinyuz): Format der Lüfteranimationen; der Encoder hier ist eine eigene Umsetzung
 
 Das Funkprotokoll der Lüfter wurde durch Untersuchen der Herstellersoftware ermittelt. Code oder Dateien der Hersteller sind nicht enthalten.

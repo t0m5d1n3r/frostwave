@@ -58,6 +58,19 @@ pub struct Status {
     pub anzeige: Vec<(usize, Option<i32>)>,
     pub akku: Option<i32>,
     pub film: Filmstand,
+    /// Lian-Li-Lüfter in Reichweite, die nicht zu diesem PC gehören
+    pub freie: Vec<Freie>,
+    pub kopplung: Koppelstand,
+}
+
+/// Koppeln oder Entkoppeln von Funklüftern
+#[derive(Clone, Default, PartialEq, Debug)]
+pub enum Koppelstand {
+    #[default]
+    Ruhe,
+    Laeuft,
+    Fertig(&'static str),
+    Fehler(String),
 }
 
 /// Übertragung einer Animation in die Tastatur
@@ -107,6 +120,8 @@ pub struct Kern {
     protokoll: Mutex<()>,
     /// Wartet auf die Übertragung in die Tastatur
     film: Mutex<Option<Vec<u8>>>,
+    /// Gewünschte Kopplung: Adresse der Gruppe, koppeln oder lösen
+    kopplung: Mutex<Option<(String, bool)>>,
 }
 
 /// Zieldrehzahl je Gruppe und Pumpenleistung.
@@ -199,6 +214,7 @@ impl Kern {
             im_spiel: AtomicBool::new(false),
             protokoll: Mutex::new(()),
             film: Default::default(),
+            kopplung: Default::default(),
         });
         if let Err(e) = geladen {
             // Die unlesbare Datei aufheben, statt sie beim nächsten Speichern zu überschreiben
@@ -234,6 +250,12 @@ impl Kern {
     pub fn film_senden(&self, daten: Vec<u8>) {
         self.status.lock().unwrap().film = Filmstand::Laeuft(0.0);
         *self.film.lock().unwrap() = Some(daten);
+    }
+    /// Koppelt eine Gruppe von Funklüftern mit diesem PC oder löst sie davon.
+    pub fn koppeln(&self, gruppe: String, verbinden: bool) {
+        self.status.lock().unwrap().kopplung = Koppelstand::Laeuft;
+        *self.kopplung.lock().unwrap() = Some((gruppe, verbinden));
+        self.wecken.setzen();
     }
     pub fn logdatei(&self) -> PathBuf {
         self.ordner.join("protokoll.txt")
@@ -544,6 +566,7 @@ impl Regelung {
         } else if !kern.versuchen("Lüfter", LCONNECT, vl, || self.luefter(k).map(|_| ())) {
             self.lian = None;
         }
+        self.koppeln();
         let gewaehlt = stand.aktive(Weg::Steuerung);
         self.steuerungen.retain_mut(|s| {
             let bleibt = gewaehlt.iter().any(|id| id == s.kennung());
@@ -562,12 +585,38 @@ impl Regelung {
         s.spiel = self.spiel.clone();
         s.gruppen = self.lian.iter().flat_map(|l| l.gruppen().map(|(n, g)| (n.clone(), g.anzahl, g.upm.clone()))).collect();
         s.gruppen.extend(self.steuerungen.iter().flat_map(|x| x.kanaele().filter(|c| !c.pumpe).map(|c| (c.id.clone(), 1, c.upm.into_iter().collect()))));
+        s.freie = self.lian.iter().flat_map(|l| l.freie()).collect();
+        if s.freie.iter().any(|f| f.herkunft == Herkunft::Frei) {
+            s.hinweise.insert("Neue Lüfter", tx("gefunden, aber noch nicht gekoppelt. Das geht auf der Seite System unter Lian-Li-Funklüfter.", "found but not paired yet. You can do that on the System page under Lian Li wireless fans.").into());
+        } else {
+            s.hinweise.remove("Neue Lüfter");
+        }
         s.geraete = stand.geraete.to_vec();
         (s.pumpe_upm, s.cpu, s.pumpe_soll, s.schutz) = (self.pumpe_upm, self.cpu, self.pumpe_gesetzt, self.schutz);
         s.dunkel = kern.dunkel.load(Relaxed);
         let ziel = soll(k, self.spiel.as_deref());
         (s.drossel, s.drossel_rest) = (self.drossel.anteil, self.drossel.rest);
         s.luefter_soll = self.luefterziel(if ziel.normal { k.gruppen.values().map(|g| g.upm).max().unwrap_or(800) } else { ziel.upm });
+    }
+
+    fn koppeln(&mut self) {
+        let Some((gruppe, verbinden)) = self.k.kopplung.lock().unwrap().take() else { return };
+        let ergebnis = match &mut self.lian {
+            Some(l) => l.koppeln(&gruppe, verbinden),
+            None => Err(tx("Der Lian-Li-Controller ist gerade nicht erreichbar", "The Lian Li controller is not available right now").into()),
+        };
+        let stand = match ergebnis {
+            Ok(()) => {
+                let text = if verbinden { tx("Gekoppelt. Drehzahl und Licht stellt Frostwave jetzt ein.", "Paired. Frostwave is now setting speed and lighting.") } else { tx("Entkoppelt.", "Unpaired.") };
+                self.k.log(&tf!("Lüfter {gruppe}: {text}", "Fans {gruppe}: {text}"));
+                Koppelstand::Fertig(text)
+            }
+            Err(e) => {
+                self.k.log(&tf!("FEHLER Lüfter {gruppe} koppeln: {e}", "ERROR pairing fans {gruppe}: {e}"));
+                Koppelstand::Fehler(e)
+            }
+        };
+        self.k.status.lock().unwrap().kopplung = stand;
     }
 
     fn spiel_pruefen(&mut self, k: &Konfig) {

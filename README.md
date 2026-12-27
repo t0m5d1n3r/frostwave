@@ -75,6 +75,8 @@ Ten skins, from bright Arctic to a neon city at night. Or load your own picture:
 
 Setup finds your motherboard, fan controllers, memory, keyboard and mouse. Switch on what Frostwave should control, done. You can change it any time.
 
+New Lian Li wireless fans? Frostwave finds them and pairs them with one click, without L-Connect.
+
 <p align="center"><img src="bilder/setup-en.webp" width="560" alt="Animation of setup with example devices: search, pick devices, choose options, done"></p>
 
 ### And also
@@ -100,7 +102,8 @@ Setup finds your motherboard, fan controllers, memory, keyboard and mouse. Switc
 | | Device | Fans and pump | Lighting | On by default |
 |:-:|---|---|---|:-:|
 | ✅ | ASUS ROG Crosshair VIII Dark Hero | Pump, temperature | Board, 2 RGB and 2 ARGB headers | Yes |
-| ✅ | Lian Li wireless fans, CL series | Fans | Yes | Yes |
+| ✅ | Lian Li wireless fans, CL series, including pairing | Fans | Yes | Yes |
+| 🧪 | Other Lian Li wireless fans on the same controller | Fans | Yes | Yes |
 | ✅ | G.Skill RGB memory, on the board above | – | Yes | Yes |
 | ✅ | ASUS ROG Azoth, ISO layout, through its wireless receiver | – | Yes, plus the display | Yes |
 | 🧪 | Any brand with [HID LampArray](https://learn.microsoft.com/windows-hardware/design/component-guidelines/dynamic-lighting-devices) (Windows Dynamic Lighting) | – | Yes | Yes |
@@ -141,6 +144,14 @@ Frostwave writes only to devices it knows. Untested cooling stays off until you 
 <br>
 
 Frostwave recognises it but has no way to control it. If it is an RGB device, install [OpenRGB](https://openrgb.org), start its SDK server and click **Search again** on the System page.
+
+</details>
+
+<details>
+<summary><b>How do I pair Lian Li wireless fans?</b></summary>
+<br>
+
+Connect the fans to power and close L-Connect. Open the System page and look for **Lian Li wireless fans**. New fans show up there on their own; click **Pair**. Fans that belong to another controller that is running cannot be taken over. If that controller is out of reach, Frostwave asks first. **Unpair** releases a group again.
 
 </details>
 
@@ -203,6 +214,7 @@ The project uses the `x86_64-pc-windows-gnu` target, which needs `dlltool.exe` i
 - [rog-azoth-oled](https://github.com/awesomehy/rog-azoth-oled), rog-azoth-control and azoth-nn: commands for the ROG Azoth display
 - [Linux kernel](https://kernel.org): commands from corsair-cpro, nzxt-smart2, nzxt-kraken3 and nct6775
 - [ArduinoHidForWindows](https://github.com/microsoft/ArduinoHidForWindows): HID LampArray report layout
+- [lian-li-linux](https://github.com/sgtaziz/lian-li-linux): how pairing the wireless fans works
 - [tinyuz](https://github.com/sisong/tinyuz): format of the fan animations; the encoder here is an independent implementation
 
 The wireless fan protocol was worked out by examining the vendor's software. No vendor code or files are included.

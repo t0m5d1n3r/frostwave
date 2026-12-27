@@ -5,9 +5,9 @@ use crate::{
     effekte::{self, Animation, Farbe, LEDS_JE_LUEFTER},
     film::{self, Film},
     geraete::{self, Weg},
-    kern::{Filmstand, Kern, Messung, Status},
+    kern::{Filmstand, Kern, Koppelstand, Messung, Status},
     konfig::*,
-    luefter::{MAX_UPM, MIN_PUMPE, MIN_UPM},
+    luefter::{Herkunft, MAX_UPM, MIN_PUMPE, MIN_UPM},
     ram, skins::{self, Ton, NAV, SKINS},
     sprache::{self, tf, tx, Sprache},
     steuerungen,
@@ -29,6 +29,8 @@ pub enum Auftrag {
     /// GIF oder Bild für das Display der Tastatur wählen
     Film,
     Uebertragen,
+    /// Rückfrage vor dem Entkoppeln oder vor dem Übernehmen fremder Lüfter
+    Koppeln,
 }
 
 /// Die letzte Seite gibt es nur mit einer Tastatur, die ein Display hat
@@ -59,6 +61,8 @@ pub struct Ansicht {
     filmbilder: Vec<ID2D1Bitmap>,
     film: usize,
     film_quelle: Option<std::path::PathBuf>,
+    /// Lüftergruppe, zu der gerade nachgefragt wird: koppeln oder lösen
+    pub koppelwahl: Option<(String, bool)>,
     /// Programmzeichen in den Farben des Skins
     logo: Option<(ID2D1Bitmap, usize)>,
     kacheln: Vec<ID2D1Bitmap>,
@@ -98,7 +102,7 @@ impl Ansicht {
         skins::eigenen_bauen(&k);
         Ansicht {
             k, status: kern.status(), verlauf: kern.verlauf(), kern, geaendert: false, seite: 0, auftrag: None, ziel: 0,
-            farbe: 0, farbton: None, vorschau: None, vorschau_fuer: None, hintergrund: None, standzeit: None, filme: vec![], filmbilder: vec![], film: 0, film_quelle: None, offen_seit: std::time::Instant::now(), logo: None, kacheln: vec![], kachelbilder: Default::default(), kacheln_laufen: false, inhalt_hoehe: 0.0, warnung_bild: false, pixel: (0, 0),
+            farbe: 0, farbton: None, vorschau: None, vorschau_fuer: None, hintergrund: None, standzeit: None, filme: vec![], filmbilder: vec![], film: 0, film_quelle: None, koppelwahl: None, offen_seit: std::time::Instant::now(), logo: None, kacheln: vec![], kachelbilder: Default::default(), kacheln_laufen: false, inhalt_hoehe: 0.0, warnung_bild: false, pixel: (0, 0),
         }
     }
 
@@ -142,6 +146,12 @@ impl Ansicht {
         (self.k.anzeige.film, self.k.anzeige.inhalt, self.geaendert) = (name.clone(), Inhalt::Eigene, true);
         self.kern.film_senden(f.daten());
         self.status.film = Filmstand::Laeuft(0.0);
+    }
+
+    pub fn koppeln(&mut self) {
+        let Some((gruppe, verbinden)) = self.koppelwahl.take() else { return };
+        self.kern.koppeln(gruppe, verbinden);
+        self.status.kopplung = Koppelstand::Laeuft;
     }
 
     /// Gibt alles frei, was an die Zeichenfläche gebunden ist.
@@ -356,14 +366,20 @@ impl Ansicht {
         }
     }
 
+    /// Alle bekannten Gruppen in fester Reihenfolge, auch gerade getrennte. Daraus ergibt sich ihre Nummer.
+    fn gruppennamen(&self) -> Vec<String> {
+        let mut namen: Vec<String> = self.status.gruppen.iter().map(|g| g.0.clone()).chain(self.k.gruppen.keys().cloned()).collect();
+        namen.sort();
+        namen.dedup();
+        namen
+    }
+
     // ---- Kühlung ----
 
     fn kuehlung(&mut self, ui: &mut Ui, a: R) -> f32 {
         let s = self.status.clone();
         let halb = (a.b - 16.0) / 2.0;
-        let mut namen: Vec<String> = s.gruppen.iter().map(|g| g.0.clone()).chain(self.k.gruppen.keys().cloned()).collect();
-        namen.sort();
-        namen.dedup();
+        let namen = self.gruppennamen();
         let h1 = (60.0 + 44.0 * (namen.len() as f32 + 1.0)).max(192.0);
         let mut y = a.y;
 
@@ -1051,6 +1067,9 @@ impl Ansicht {
         y += hoch + 16.0;
 
         y = self.geraeteliste(ui, r(a.x, y, a.b, 0.0)) + 16.0;
+        if self.status.geraete.iter().any(|g| g.id == geraete::LIANLI && g.gewaehlt(&self.k.geraete)) {
+            y = self.funkluefter(ui, r(a.x, y, a.b, 0.0)) + 16.0;
+        }
 
         let c = ui.kasten(tx("Licht automatisch ausschalten", "Turn lights off automatically"), r(a.x, y, a.b, 182.0));
         self.geaendert |= ui.schalter(id("sperre", 0), r(c.x, c.y, c.b, 34.0), tx("Wenn der PC gesperrt ist", "When the PC is locked"), &mut self.k.dunkel_bei_sperre);
@@ -1082,6 +1101,51 @@ impl Ansicht {
         }
         ui.leise(&format!("Version {}", env!("CARGO_PKG_VERSION")), r(c.x + 190.0, c.y + 92.0, c.b - 190.0, 34.0), 12.5, Lage::Rechts);
         y + 188.0
+    }
+
+    /// Gekoppelte und neue Funklüfter. Ergebnis: Unterkante
+    fn funkluefter(&mut self, ui: &mut Ui, a: R) -> f32 {
+        let (namen, laeuft) = (self.gruppennamen(), self.status.kopplung == Koppelstand::Laeuft);
+        // Nummer, Adresse, Anzahl, Herkunft; ohne Herkunft gehört die Gruppe zu diesem PC
+        let eigene = self.status.gruppen.iter().filter(|g| steuerungen::kurzname(&g.0).is_none()).map(|g| (namen.iter().position(|n| *n == g.0).unwrap_or(0) + 1, g.0.clone(), g.1, None));
+        let zeilen: Vec<_> = eigene.chain(self.status.freie.iter().map(|f| (0, f.name.clone(), f.anzahl, Some(f.herkunft)))).collect();
+        let hoch = 58.0 + 42.0 * zeilen.len() as f32 + 40.0;
+        let c = ui.kasten(tx("Lian-Li-Funklüfter", "Lian Li wireless fans"), r(a.x, a.y, a.b, hoch));
+        for (i, (nummer, name, anzahl, herkunft)) in zeilen.into_iter().enumerate() {
+            let y = c.y + i as f32 * 42.0;
+            let titel = if herkunft.is_none() { tf!("Lüftergruppe {nummer}", "Fan group {nummer}") } else { tx("Weitere Lüfter", "Other fans").into() };
+            ui.symbol('\u{E9CA}', r(c.x, y, 26.0, 34.0), 15.0, if herkunft.is_none() { ui.skin.akzent } else { ui.skin.leise });
+            ui.text(&titel, r(c.x + 36.0, y, 150.0, 34.0), 14.0, Lage::Links);
+            let kennung = &name[name.len().saturating_sub(5)..];
+            ui.leise(&if anzahl == 1 { tf!("1 Lüfter · {kennung}", "1 fan · {kennung}") } else { tf!("{anzahl} Lüfter · {kennung}", "{anzahl} fans · {kennung}") }, r(c.x + 190.0, y, 150.0, 34.0), 12.5, Lage::Links);
+            let text = match herkunft {
+                None => tx("Gekoppelt", "Paired"),
+                Some(Herkunft::Frei) => tx("Noch nicht gekoppelt", "Not paired yet"),
+                Some(Herkunft::Fremd) => tx("War mit einem anderen Controller gekoppelt", "Was paired with another controller"),
+                Some(Herkunft::Belegt) => tx("Gehört zu einem anderen Controller, der gerade läuft", "Belongs to another controller that is running"),
+            };
+            ui.leise(text, r(c.x + 340.0, y, c.b - 340.0 - if herkunft == Some(Herkunft::Belegt) { 0.0 } else { 146.0 }, 34.0), 12.5, Lage::Rechts);
+            if laeuft || herkunft == Some(Herkunft::Belegt) {
+                continue;
+            }
+            let knopf = match herkunft {
+                None => tx("Entkoppeln …", "Unpair …"),
+                Some(Herkunft::Frei) => tx("Koppeln", "Pair"),
+                _ => tx("Koppeln …", "Pair …"),
+            };
+            if ui.knopf(id("koppeln", i), r(c.x + c.b - 130.0, y, 130.0, 34.0), knopf, herkunft.is_some()) {
+                self.koppelwahl = Some((name, herkunft.is_some()));
+                if herkunft == Some(Herkunft::Frei) { self.koppeln() } else { self.auftrag = Some(Auftrag::Koppeln) }
+            }
+        }
+        let text = match &self.status.kopplung {
+            Koppelstand::Laeuft => tx("Verbindung wird umgestellt, das dauert ein paar Sekunden …", "Changing the connection, this takes a few seconds …"),
+            Koppelstand::Fertig(t) => t,
+            Koppelstand::Fehler(e) => e,
+            Koppelstand::Ruhe => tx("Neue Lüfter erscheinen hier von selbst, sobald sie Strom haben.", "New fans appear here on their own once they have power."),
+        };
+        ui.leise(text, r(c.x, a.y + hoch - 44.0, c.b, 30.0), 12.5, Lage::Links);
+        a.y + hoch
     }
 
     /// Alles, was erkannt wurde, mit Schaltern für das, was Frostwave bedienen kann.

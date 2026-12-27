@@ -25,12 +25,74 @@ pub struct Gruppe {
     gleich: u32,
 }
 
-/// Funkcontroller (Sender 0416:8040, Empfänger 0416:8041). Bedient werden nur bereits gekoppelte Gruppen,
-/// Kopplungen werden nie verändert.
+/// Lüftergruppe in Funkreichweite, die nicht mit unserem Controller gekoppelt ist.
+struct Andere {
+    mac: [u8; 6],
+    controller: [u8; 6],
+    kanal: u8,
+    anzahl: usize,
+    pwm: [u8; 4],
+    gesehen: Instant,
+    /// So oft in Folge so gemeldet; einzelne Einträge können gestört sein
+    mal: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Herkunft {
+    /// Mit keinem Controller gekoppelt
+    Frei,
+    /// Mit einem Controller gekoppelt, der gerade nicht zu empfangen ist
+    Fremd,
+    /// Gehört zu einem anderen Controller, der gerade läuft; davon bleiben wir weg
+    Belegt,
+}
+
+/// Was die Oberfläche über eine nicht gekoppelte Gruppe wissen muss.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Freie {
+    pub name: String,
+    pub anzahl: usize,
+    pub herkunft: Herkunft,
+}
+
+/// Eine Hälfte des Funkcontrollers; in den Tests nachgebildet.
+trait Leitung {
+    fn senden(&self, paket: &[u8; 64]) -> Ergebnis<()>;
+    fn fragen(&self, anfrage: &[u8; 64], laenge: usize) -> Ergebnis<Vec<u8>>;
+}
+impl Leitung for WinUsb {
+    fn senden(&self, paket: &[u8; 64]) -> Ergebnis<()> {
+        WinUsb::senden(self, paket)
+    }
+    fn fragen(&self, anfrage: &[u8; 64], laenge: usize) -> Ergebnis<Vec<u8>> {
+        WinUsb::fragen(self, anfrage, laenge)
+    }
+}
+
+/// Mehr Gruppen verwaltet ein Controller nicht
+const MAX_GRUPPEN: usize = 10;
+/// Funkadressen der Gruppen: 1 bis 13
+const ADRESSEN: std::ops::Range<u8> = 1..14;
+const SICHTBAR: Duration = Duration::from_secs(15);
+
+fn adresse(mac: &[u8]) -> String {
+    mac.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":")
+}
+
+/// Gültige Einträge der Geräteliste, je 42 Byte: Adresse, Controller, Kanal, Funkadresse, Zeit, Art, Anzahl, …
+fn eintraege(a: &[u8], seiten: usize) -> impl Iterator<Item = &[u8]> {
+    a[4..].chunks_exact(42).take((a[1] as usize).min(seiten * 10)).filter(|e| e[41] == 28)
+}
+
+/// Funkcontroller (Sender 0416:8040, Empfänger 0416:8041). Bedient werden nur gekoppelte Gruppen;
+/// Kopplungen ändern sich nur in `koppeln`, also auf ausdrücklichen Wunsch.
 pub struct LianLi {
-    sender: WinUsb,
-    empfaenger: WinUsb,
+    sender: Box<dyn Leitung>,
+    empfaenger: Box<dyn Leitung>,
     gruppen: BTreeMap<String, Gruppe>,
+    andere: BTreeMap<String, Andere>,
+    /// Andere Controller in Reichweite
+    controller: BTreeMap<[u8; 6], Instant>,
     mac: [u8; 6],
     kanal: u8,
     seiten: usize,
@@ -55,20 +117,35 @@ pub fn angeschlossen() -> bool {
 
 impl LianLi {
     pub fn neu() -> Ergebnis<LianLi> {
-        Ok(LianLi {
-            sender: WinUsb::neu(&KLASSE_LIANLI, "vid_0416&pid_8040", tx("Der Lian-Li-Sender", "The Lian Li transmitter"))?,
-            empfaenger: WinUsb::neu(&KLASSE_LIANLI, "vid_0416&pid_8041", tx("Der Lian-Li-Empfänger", "The Lian Li receiver"))?,
-            gruppen: BTreeMap::new(),
-            mac: [0; 6],
-            kanal: 8,
-            seiten: 1,
-            stumm: 0,
-        })
+        Ok(LianLi::mit(
+            Box::new(WinUsb::neu(&KLASSE_LIANLI, "vid_0416&pid_8040", tx("Der Lian-Li-Sender", "The Lian Li transmitter"))?),
+            Box::new(WinUsb::neu(&KLASSE_LIANLI, "vid_0416&pid_8041", tx("Der Lian-Li-Empfänger", "The Lian Li receiver"))?),
+        ))
+    }
+
+    fn mit(sender: Box<dyn Leitung>, empfaenger: Box<dyn Leitung>) -> LianLi {
+        LianLi { sender, empfaenger, gruppen: BTreeMap::new(), andere: BTreeMap::new(), controller: BTreeMap::new(), mac: [0; 6], kanal: 8, seiten: 1, stumm: 0 }
     }
 
     /// Gekoppelte Gruppen, nach Adresse sortiert, damit die Reihenfolge stabil bleibt.
     pub fn gruppen(&self) -> impl Iterator<Item = (&String, &Gruppe)> {
-        self.gruppen.iter().filter(|(_, g)| g.gesehen.elapsed() < Duration::from_secs(15))
+        self.gruppen.iter().filter(|(_, g)| g.gesehen.elapsed() < SICHTBAR)
+    }
+
+    /// Lüfter in Reichweite, die nicht zu uns gehören.
+    pub fn freie(&self) -> Vec<Freie> {
+        self.andere.iter()
+            .filter(|(n, x)| x.mal >= 3 && x.gesehen.elapsed() < SICHTBAR && !self.gruppen().any(|(g, _)| g == *n))
+            .map(|(n, x)| Freie { name: n.clone(), anzahl: x.anzahl, herkunft: self.herkunft(&x.controller) })
+            .collect()
+    }
+
+    fn herkunft(&self, controller: &[u8; 6]) -> Herkunft {
+        match controller {
+            [0, 0, 0, 0, 0, 0] => Herkunft::Frei,
+            c if self.controller.get(c).is_some_and(|t| t.elapsed() < SICHTBAR) => Herkunft::Belegt,
+            _ => Herkunft::Fremd,
+        }
     }
 
     /// Liest Controller und Gruppen neu ein.
@@ -82,9 +159,8 @@ impl LianLi {
         takt.abgleichen(u32::from_be_bytes([a[7], a[8], a[9], a[10]]) as f64 * 0.625);
         self.mac.copy_from_slice(&a[1..7]);
 
-        frage[..2].copy_from_slice(&[16, self.seiten as u8]);
-        let a = self.empfaenger.fragen(&frage, 434 * self.seiten)?;
-        let gefunden = a[0] == 16 && self.auswerten(&a);
+        // Ist noch nichts gekoppelt, zeigen auch andere Lüfter, dass der Empfänger arbeitet
+        let gefunden = self.einlesen()?.0 || self.gruppen.is_empty() && self.andere.values().any(|x| x.gesehen.elapsed() < SICHTBAR);
         self.stumm = if gefunden { 0 } else { self.stumm + 1 }; // einzelne verpasste Antworten sind normal
         if self.stumm < 5 {
             return Ok(());
@@ -96,18 +172,45 @@ impl LianLi {
         Err(tx("Die Lüfter antworten nicht, der Funkempfänger wird neu gestartet", "The fans are not responding, restarting the wireless receiver").into())
     }
 
+    /// Fragt die Geräteliste ab. Ergebnis: War eine unserer Gruppen dabei? Dazu die Liste selbst.
+    fn einlesen(&mut self) -> Ergebnis<(bool, Vec<u8>, usize)> {
+        let (mut frage, seiten) = ([0u8; 64], self.seiten);
+        frage[..2].copy_from_slice(&[16, seiten as u8]);
+        let mut a = self.empfaenger.fragen(&frage, 434 * seiten)?;
+        if a[0] != 16 {
+            a.fill(0);
+            return Ok((false, a, seiten));
+        }
+        Ok((self.auswerten(&a), a, seiten))
+    }
+
     /// Übernimmt die Geräteliste. Ergebnis: War eine unserer Gruppen dabei?
     fn auswerten(&mut self, a: &[u8]) -> bool {
         let mut gefunden = false;
-        let anzahl = (a[1] as usize).min(self.seiten * 10);
+        let seiten = self.seiten;
         self.seiten = (a[1] as usize).div_ceil(10).clamp(1, 4);
-        for e in a[4..].chunks_exact(42).take(anzahl) {
-            // 28 = gültiger Eintrag, 255 = Controller selbst; nur an uns gekoppelte Geräte beachten
-            if e[41] != 28 || e[18] == 255 || e[6..12] != self.mac {
+        for e in eintraege(a, seiten) {
+            let name = adresse(&e[..6]);
+            if e[18] == 255 {
+                // Ein Controller. Der eigene verrät den Kanal, solange keine Gruppe ihn nennt.
+                if e[..6] != self.mac {
+                    self.controller.insert(e[..6].try_into().unwrap(), Instant::now());
+                } else if self.gruppen.is_empty() && (1..=39).contains(&e[12]) {
+                    self.kanal = e[12];
+                }
                 continue;
             }
-            let name = e[..6].iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":");
             let anzahl = (e[19] % 10) as usize;
+            if e[6..12] != self.mac {
+                // Art 0 sind Lüfter; Kabel und Wasserkühlungen kann Frostwave nicht steuern
+                if e[18] == 0 && (1..=4).contains(&anzahl) && e[..6] != [0; 6] {
+                    let controller: [u8; 6] = e[6..12].try_into().unwrap();
+                    let mal = self.andere.get(&name).filter(|x| x.controller == controller).map_or(1, |x| x.mal.saturating_add(1));
+                    self.andere.insert(name, Andere { mac: e[..6].try_into().unwrap(), controller, kanal: e[12], anzahl, pwm: e[36..40].try_into().unwrap(), gesehen: Instant::now(), mal });
+                }
+                continue;
+            }
+            self.andere.remove(&name);
             let upm: Vec<i32> = (0..anzahl.min(4)).map(|i| ((e[28 + 2 * i] & 0x0F) as i32) << 8 | e[29 + 2 * i] as i32).collect();
             let alt = self.gruppen.get(&name);
             let licht_gesendet = alt.and_then(|g| g.licht_gesendet);
@@ -128,6 +231,65 @@ impl LianLi {
             gefunden = true;
         }
         gefunden
+    }
+
+    /// Koppelt eine Gruppe mit unserem Controller oder löst sie davon. Dauert einige Sekunden. Der Ablauf
+    /// entspricht dem von L-Connect und lian-li-linux: Das Paket für die Drehzahl nennt der Gruppe zugleich
+    /// ihren Controller, ihre Funkadresse und den Kanal. Gesendet wird, bis sie den neuen Stand selbst meldet.
+    pub fn koppeln(&mut self, name: &str, verbinden: bool) -> Ergebnis<()> {
+        let kanal = self.kanal;
+        let (mac, alter_kanal, pwm) = if verbinden {
+            let x = self.andere.get(name).filter(|x| x.gesehen.elapsed() < SICHTBAR).ok_or(tx("Die Lüfter sind nicht mehr in Reichweite", "The fans are no longer in range"))?;
+            if self.herkunft(&x.controller) == Herkunft::Belegt {
+                return Err(tx("Die Lüfter gehören zu einem anderen Controller, der gerade läuft", "The fans belong to another controller that is currently running").into());
+            }
+            (x.mac, x.kanal, x.pwm)
+        } else {
+            let g = self.gruppen.get(name).ok_or(tx("Die Lüfter sind nicht gekoppelt", "The fans are not paired"))?;
+            (g.mac, g.kanal, g.pwm)
+        };
+        let (controller, funkadresse, platz) = if verbinden {
+            // Auch Gruppen zählen, die gerade schweigen: Ihre Adresse darf niemand sonst bekommen
+            if self.gruppen.len() >= MAX_GRUPPEN {
+                return Err(tx("Mehr als 10 Gruppen kann der Controller nicht verwalten", "The controller cannot manage more than 10 groups").into());
+            }
+            let frei = ADRESSEN.into_iter().find(|n| !self.gruppen.values().any(|g| g.empfaenger == *n)).ok_or(tx("Am Controller ist keine Funkadresse mehr frei", "The controller has no free radio address left"))?;
+            (self.mac, frei, self.gruppen().count() as u8 + 1)
+        } else {
+            ([0; 6], 0, 0)
+        };
+        let mut d = self.paket(16, &mac);
+        d[8..14].copy_from_slice(&controller);
+        d[14..17].copy_from_slice(&[funkadresse, kanal, platz]);
+        d[17..21].copy_from_slice(&pwm);
+        // Die Gruppe hört noch auf ihrem bisherigen Kanal; 255 = an alle, gemeint ist die Adresse im Paket
+        let senden_auf = if alter_kanal == 0 { kanal } else { alter_kanal };
+
+        let bis = Instant::now() + Duration::from_secs(5);
+        loop {
+            for _ in 0..6 {
+                self.funken(senden_auf, 255, &d)?;
+                sleep(Duration::from_millis(30));
+            }
+            sleep(Duration::from_millis(150));
+            let (_, liste, seiten) = self.einlesen()?;
+            self.kanal = kanal;
+            let fertig = eintraege(&liste, seiten).any(|e| e[..6] == mac && e[18] != 255 && e[6..12] == controller && e[13] == funkadresse && (!verbinden || e[12] == kanal));
+            if fertig {
+                break;
+            }
+            if Instant::now() >= bis {
+                return Err(tx("Die Lüfter haben nicht geantwortet. Prüfe ihre Stromversorgung und versuch es noch einmal.", "The fans did not respond. Check their power supply and try again.").into());
+            }
+        }
+        if !verbinden {
+            self.gruppen.remove(name);
+        }
+        for _ in 0..3 {
+            self.speichern()?;
+            sleep(Duration::from_millis(200));
+        }
+        Ok(())
     }
 
     /// Sendet die Drehzahl, falls die Gruppe noch einen anderen Wert meldet. Ergebnis: Gilt sie schon?
@@ -318,5 +480,145 @@ impl Pumpe {
         }
         self.0.chip_schreiben(BANK, register, wert)?;
         if self.0.chip_lesen(BANK, register)? == wert { Ok(()) } else { Err(tf!("Der Lüfterchip hat Register A{register:02X} nicht übernommen", "The fan chip did not accept register A{register:02X}")) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::RefCell, rc::Rc};
+
+    const WIR: [u8; 6] = [9; 6];
+    const NACHBAR: [u8; 6] = [7; 6];
+
+    /// Lüfter und Controller in Funkreichweite: Adresse, Controller, Kanal, Funkadresse, Art, Anzahl
+    #[derive(Clone)]
+    struct Geraet([u8; 6], [u8; 6], u8, u8, u8, u8);
+    #[derive(Default)]
+    struct Luft {
+        geraete: Vec<Geraet>,
+        teile: Vec<u8>,
+        /// Vollständige Funkpakete mit Kanal und Empfänger
+        gesendet: Vec<(u8, u8, Vec<u8>)>,
+        taub: bool,
+        neustarts: usize,
+    }
+    struct Nachbau(Rc<RefCell<Luft>>);
+    impl Leitung for Nachbau {
+        fn senden(&self, p: &[u8; 64]) -> Ergebnis<()> {
+            let mut l = self.0.borrow_mut();
+            if p[0] == 21 {
+                l.neustarts += 1;
+            }
+            if p[0] != 16 {
+                return Ok(());
+            }
+            if p[1] == 0 {
+                l.teile.clear();
+            }
+            l.teile.extend(&p[4..]);
+            if p[1] == 3 {
+                let d = std::mem::take(&mut l.teile);
+                let taub = l.taub;
+                // Ein Lüfter hört nur auf seinem eigenen Kanal und nur auf seine Adresse
+                if let Some(g) = l.geraete.iter_mut().find(|g| !taub && d[1] == 16 && g.4 != 255 && g.0 == d[2..8] && (g.2 == p[2] || g.2 == 0)) {
+                    (g.1, g.2, g.3) = (d[8..14].try_into().unwrap(), d[15], d[14]);
+                }
+                l.gesendet.push((p[2], p[3], d));
+            }
+            Ok(())
+        }
+        fn fragen(&self, frage: &[u8; 64], laenge: usize) -> Ergebnis<Vec<u8>> {
+            let mut a = vec![0u8; laenge];
+            if frage[0] == 17 {
+                a[0] = 17;
+                a[1..7].copy_from_slice(&WIR);
+                return Ok(a);
+            }
+            let l = self.0.borrow();
+            (a[0], a[1]) = (16, l.geraete.len() as u8);
+            for (g, e) in l.geraete.iter().zip(a[4..].chunks_exact_mut(42)) {
+                e[..6].copy_from_slice(&g.0);
+                e[6..12].copy_from_slice(&g.1);
+                (e[12], e[13], e[18], e[19], e[41]) = (g.2, g.3, g.4, g.5, 28);
+                e[36..40].fill(100);
+            }
+            Ok(a)
+        }
+    }
+
+    fn aufbau(geraete: Vec<Geraet>, runden: usize) -> (LianLi, Rc<RefCell<Luft>>) {
+        let luft = Rc::new(RefCell::new(Luft { geraete, ..Default::default() }));
+        let mut l = LianLi::mit(Box::new(Nachbau(luft.clone())), Box::new(Nachbau(luft.clone())));
+        for _ in 0..runden {
+            l.abfragen(&Takt::neu()).unwrap();
+        }
+        (l, luft)
+    }
+    const NEU: Geraet = Geraet([1; 6], [0; 6], 20, 0, 0, 3);
+    const UNSER: Geraet = Geraet([2; 6], WIR, 12, 1, 0, 3);
+    const SELBST: Geraet = Geraet(WIR, WIR, 12, 0, 255, 0);
+
+    #[test]
+    fn koppeln_und_loesen() {
+        let (mut l, luft) = aufbau(vec![SELBST, UNSER, NEU], 3);
+        let name = adresse(&[1; 6]);
+        assert_eq!(l.freie(), [Freie { name: name.clone(), anzahl: 3, herkunft: Herkunft::Frei }]);
+        assert_eq!(l.gruppen().count(), 1);
+
+        l.koppeln(&name, true).unwrap();
+        let (kanal, an, d) = luft.borrow().gesendet[0].clone();
+        assert_eq!((kanal, an, d.len()), (20, 255, 240)); // auf dem alten Kanal der Lüfter
+        assert_eq!(d[..21], [18, 16, 1, 1, 1, 1, 1, 1, 9, 9, 9, 9, 9, 9, 2, 12, 2, 100, 100, 100, 100]);
+        assert!(d[21..].iter().all(|b| *b == 0));
+        assert!(l.freie().is_empty() && l.gruppen().count() == 2);
+        assert_eq!(luft.borrow().gesendet.iter().filter(|x| x.2[1] == 21).count(), 3); // dauerhaft gespeichert
+
+        luft.borrow_mut().gesendet.clear();
+        l.koppeln(&name, false).unwrap();
+        assert_eq!(luft.borrow().gesendet[0].2[8..17], [0, 0, 0, 0, 0, 0, 0, 12, 0]);
+        // Die andere Gruppe bleibt, wie sie war
+        assert_eq!(l.gruppen().map(|g| g.0.clone()).collect::<Vec<_>>(), [adresse(&[2; 6])]);
+        assert!(luft.borrow().geraete[1].1 == WIR && luft.borrow().geraete[1].3 == 1);
+    }
+
+    #[test]
+    fn erste_kopplung_ohne_vorhandene_gruppen() {
+        let (mut l, luft) = aufbau(vec![SELBST, NEU], 8);
+        assert_eq!((l.kanal, luft.borrow().neustarts), (12, 0)); // kein Neustart des Empfängers, nur weil nichts gekoppelt ist
+        l.koppeln(&adresse(&[1; 6]), true).unwrap();
+        assert_eq!((luft.borrow().geraete[1].2, luft.borrow().geraete[1].3), (12, 1));
+    }
+
+    #[test]
+    fn fremde_controller_sind_geschuetzt() {
+        let fremd = Geraet([1; 6], NACHBAR, 16, 1, 0, 4);
+        let (mut l, luft) = aufbau(vec![SELBST, UNSER, fremd.clone(), Geraet(NACHBAR, NACHBAR, 16, 0, 255, 0)], 3);
+        assert_eq!(l.freie()[0].herkunft, Herkunft::Belegt);
+        assert!(l.koppeln(&adresse(&[1; 6]), true).is_err() && luft.borrow().gesendet.is_empty());
+        // Ist der andere Controller nicht zu empfangen, geht es auf Wunsch
+        let (mut l, _) = aufbau(vec![SELBST, UNSER, fremd], 3);
+        assert_eq!(l.freie()[0].herkunft, Herkunft::Fremd);
+        l.koppeln(&adresse(&[1; 6]), true).unwrap();
+        assert_eq!(l.gruppen().count(), 2);
+    }
+
+    #[test]
+    fn gestoerte_eintraege_und_andere_geraete() {
+        // Einmal falsch gemeldet zählt nicht, und Kabel oder Wasserkühlungen werden nicht angeboten
+        let (mut l, luft) = aufbau(vec![SELBST, UNSER, Geraet([3; 6], [0; 6], 12, 0, 65, 3), Geraet([4; 6], [0; 6], 12, 0, 2, 1)], 4);
+        assert!(l.freie().is_empty());
+        luft.borrow_mut().geraete[1].1 = [0; 6];
+        l.abfragen(&Takt::neu()).unwrap();
+        assert!(l.freie().is_empty() && l.gruppen().count() == 1);
+    }
+
+    #[test]
+    fn keine_antwort_ist_ein_fehler() {
+        let (mut l, luft) = aufbau(vec![SELBST, UNSER, NEU], 3);
+        luft.borrow_mut().taub = true;
+        assert!(l.koppeln(&adresse(&[1; 6]), true).is_err());
+        assert!(l.gruppen().count() == 1 && l.freie().len() == 1);
+        assert!(luft.borrow().gesendet.iter().all(|x| x.2[1] != 21)); // nichts gespeichert
     }
 }
