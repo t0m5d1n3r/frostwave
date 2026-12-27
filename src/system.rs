@@ -1,0 +1,467 @@
+//! Dünne Schicht über den benötigten Windows-Funktionen: Geräte, Warten, Uhr, Prozesse, BIOS-Zugriff.
+
+use std::{ffi::c_void, io, ptr::null, ptr::null_mut, sync::atomic::{AtomicU64, Ordering}, time::Instant};
+
+pub type Ergebnis<T> = Result<T, String>;
+type Handle = *mut c_void;
+const UNGUELTIG: Handle = -1isize as Handle;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Guid(pub u32, pub u16, pub u16, pub [u8; 8]);
+const KLASSE_HID: Guid = Guid(0x4d1e55b2, 0xf16f, 0x11cf, [0x88, 0xcb, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30]);
+
+#[repr(C)]
+struct Overlapped {
+    intern: usize,
+    intern_hoch: usize,
+    versatz: u64,
+    ereignis: Handle,
+}
+
+#[repr(C)]
+struct Prozesseintrag {
+    groesse: u32,
+    _benutzt: u32,
+    pid: u32,
+    _heap: usize,
+    _modul: u32,
+    _threads: u32,
+    _eltern: u32,
+    _prio: i32,
+    _flags: u32,
+    exe: [u16; 260],
+}
+
+#[link(name = "kernel32", kind = "raw-dylib")]
+extern "system" {
+    fn CreateFileW(name: *const u16, zugriff: u32, teilen: u32, sicherheit: *const c_void, modus: u32, flags: u32, vorlage: Handle) -> Handle;
+    fn ReadFile(h: Handle, p: *mut u8, n: u32, gelesen: *mut u32, o: *mut Overlapped) -> i32;
+    fn WriteFile(h: Handle, p: *const u8, n: u32, geschrieben: *mut u32, o: *mut Overlapped) -> i32;
+    fn GetOverlappedResult(h: Handle, o: *mut Overlapped, n: *mut u32, warten: i32) -> i32;
+    fn CancelIoEx(h: Handle, o: *mut Overlapped) -> i32;
+    fn CloseHandle(h: Handle) -> i32;
+    fn CreateEventW(s: *const c_void, manuell: i32, an: i32, name: *const u16) -> Handle;
+    fn SetEvent(h: Handle) -> i32;
+    fn ResetEvent(h: Handle) -> i32;
+    fn WaitForSingleObject(h: Handle, ms: u32) -> u32;
+    fn WaitForMultipleObjects(n: u32, h: *const Handle, alle: i32, ms: u32) -> u32;
+    fn CreateWaitableTimerExW(s: *const c_void, name: *const u16, flags: u32, rechte: u32) -> Handle;
+    fn SetWaitableTimer(h: Handle, wann: *const i64, periode: i32, f: *const c_void, a: *const c_void, aufwecken: i32) -> i32;
+    fn CreateMutexW(s: *const c_void, meins: i32, name: *const u16) -> Handle;
+    fn ReleaseMutex(h: Handle) -> i32;
+    fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> Handle;
+    fn Process32FirstW(h: Handle, e: *mut Prozesseintrag) -> i32;
+    fn Process32NextW(h: Handle, e: *mut Prozesseintrag) -> i32;
+    fn OpenProcess(rechte: u32, erben: i32, pid: u32) -> Handle;
+    fn QueryFullProcessImageNameW(h: Handle, flags: u32, name: *mut u16, n: *mut u32) -> i32;
+    fn GetLastError() -> u32;
+    fn GetLocalTime(t: *mut [u16; 8]);
+}
+#[link(name = "cfgmgr32", kind = "raw-dylib")]
+extern "system" {
+    fn CM_Get_Device_Interface_List_SizeW(n: *mut u32, klasse: *const Guid, id: *const u16, flags: u32) -> u32;
+    fn CM_Get_Device_Interface_ListW(klasse: *const Guid, id: *const u16, puffer: *mut u16, n: u32, flags: u32) -> u32;
+}
+#[link(name = "winusb", kind = "raw-dylib")]
+extern "system" {
+    fn WinUsb_Initialize(datei: Handle, usb: *mut Handle) -> i32;
+    fn WinUsb_Free(usb: Handle) -> i32;
+    fn WinUsb_FlushPipe(usb: Handle, rohr: u8) -> i32;
+    fn WinUsb_SetPipePolicy(usb: Handle, rohr: u8, typ: u32, n: u32, wert: *const u32) -> i32;
+    fn WinUsb_WritePipe(usb: Handle, rohr: u8, p: *const u8, n: u32, fertig: *mut u32, o: *mut Overlapped) -> i32;
+    fn WinUsb_ReadPipe(usb: Handle, rohr: u8, p: *mut u8, n: u32, fertig: *mut u32, o: *mut Overlapped) -> i32;
+}
+#[link(name = "advapi32", kind = "raw-dylib")]
+extern "system" {
+    fn WmiOpenBlock(klasse: *const Guid, zugriff: u32, block: *mut Handle) -> u32;
+    fn WmiCloseBlock(block: Handle) -> u32;
+    fn WmiExecuteMethodW(block: Handle, instanz: *const u16, methode: u32, ein: u32, eindaten: *const u8, aus: *mut u32, ausdaten: *mut u8) -> u32;
+    fn RegGetValueW(h: isize, pfad: *const u16, name: *const u16, flags: u32, typ: *mut u32, p: *mut u16, n: *mut u32) -> u32;
+    fn RegOpenKeyExW(h: isize, pfad: *const u16, o: u32, rechte: u32, aus: *mut isize) -> u32;
+    fn RegEnumKeyExW(h: isize, i: u32, name: *mut u16, n: *mut u32, r: *mut u32, k: *mut u16, kn: *mut u32, z: *mut u64) -> u32;
+    fn RegCloseKey(h: isize) -> u32;
+}
+#[link(name = "user32", kind = "raw-dylib")]
+extern "system" {
+    fn EnumWindows(f: extern "system" fn(Handle, isize) -> i32, p: isize) -> i32;
+    fn IsWindowVisible(h: Handle) -> i32;
+    fn GetWindowThreadProcessId(h: Handle, pid: *mut u32) -> u32;
+}
+
+pub fn weit(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+
+fn fehler(text: &str) -> String {
+    format!("{text} ({})", io::Error::last_os_error())
+}
+
+struct Griff(Handle);
+unsafe impl Send for Griff {}
+unsafe impl Sync for Griff {}
+impl Drop for Griff {
+    fn drop(&mut self) {
+        if !self.0.is_null() && self.0 != UNGUELTIG {
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+}
+
+// ---- Warten ----
+
+/// Ereignis, auf das mehrere Threads warten können. Mit Namen gilt es auch für andere Prozesse.
+pub struct Ereignis(Griff);
+impl Ereignis {
+    pub fn neu(bleibt: bool) -> Ereignis {
+        Ereignis(Griff(unsafe { CreateEventW(null(), bleibt as i32, 0, null()) }))
+    }
+    pub fn benannt(name: &str) -> Ereignis {
+        Ereignis(Griff(unsafe { CreateEventW(null(), 0, 0, weit(name).as_ptr()) }))
+    }
+    pub fn setzen(&self) {
+        unsafe { SetEvent(self.0 .0) };
+    }
+    pub fn loeschen(&self) {
+        unsafe { ResetEvent(self.0 .0) };
+    }
+    pub fn warten(&self, ms: u32) -> bool {
+        unsafe { WaitForSingleObject(self.0 .0, ms) == 0 }
+    }
+    /// Nummer des ersten eingetretenen Ereignisses.
+    pub fn eines(alle: &[&Ereignis], ms: u32) -> Option<usize> {
+        let h: Vec<Handle> = alle.iter().map(|e| e.0 .0).collect();
+        let n = unsafe { WaitForMultipleObjects(h.len() as u32, h.as_ptr(), 0, ms) } as usize;
+        (n < h.len()).then_some(n)
+    }
+}
+
+/// Wartet genau, ohne die Uhr des ganzen Systems zu beschleunigen und ohne den Prozessor zu belegen.
+pub struct Wecker(Ereignis);
+impl Wecker {
+    pub fn neu() -> Wecker {
+        const HOHE_AUFLOESUNG: u32 = 2;
+        Wecker(Ereignis(Griff(unsafe { CreateWaitableTimerExW(null(), null(), HOHE_AUFLOESUNG, 0x1F0003) })))
+    }
+    fn stellen(&self, us: u64) {
+        let wann = -(us as i64 * 10).max(1);
+        unsafe { SetWaitableTimer(self.0 .0 .0, &wann, 0, null(), null(), 0) };
+    }
+    pub fn pause(&self, us: u64) {
+        self.stellen(us);
+        self.0.warten(1000);
+    }
+    /// Ergebnis: Ist das Ereignis eingetreten?
+    pub fn warten(&self, ereignis: &Ereignis, us: u64) -> bool {
+        self.stellen(us);
+        Ereignis::eines(&[ereignis, &self.0], (us / 1000) as u32 + 1000) == Some(0)
+    }
+}
+
+/// Systemweite Sperre, die sich mehrere Programme teilen.
+pub struct Sperre(Griff);
+pub struct Gesperrt<'a>(&'a Sperre);
+impl Sperre {
+    pub fn neu(name: &str) -> Sperre {
+        Sperre(Griff(unsafe { CreateMutexW(null(), 0, weit(name).as_ptr()) }))
+    }
+    pub fn nehmen(&self, ms: u32) -> Option<Gesperrt<'_>> {
+        // 0x80 = der vorige Besitzer wurde beendet, die Sperre gehört trotzdem uns
+        matches!(unsafe { WaitForSingleObject(self.0 .0, ms) }, 0 | 0x80).then(|| Gesperrt(self))
+    }
+}
+impl Drop for Gesperrt<'_> {
+    fn drop(&mut self) {
+        unsafe { ReleaseMutex(self.0 .0 .0) };
+    }
+}
+
+/// None, wenn das Programm schon läuft.
+pub fn einmal(name: &str) -> Option<Sperre> {
+    let (h, schon_da) = unsafe { (CreateMutexW(null(), 1, weit(name).as_ptr()), GetLastError() == 183) };
+    let s = Sperre(Griff(h));
+    (!schon_da && !h.is_null()).then_some(s)
+}
+
+// ---- Gemeinsamer Takt aller Animationen ----
+
+/// Folgt der Uhr des Lian-Li-Controllers, nach der auch die Lüfter ihre Bilder abspielen; ohne ihn läuft er allein weiter.
+pub struct Takt {
+    start: Instant,
+    versatz: AtomicU64,
+}
+impl Takt {
+    pub fn neu() -> Takt {
+        Takt { start: Instant::now(), versatz: AtomicU64::new(0f64.to_bits()) }
+    }
+    pub fn ms(&self) -> f64 {
+        self.start.elapsed().as_secs_f64() * 1000.0 + f64::from_bits(self.versatz.load(Ordering::Relaxed))
+    }
+    pub fn abgleichen(&self, controller_ms: f64) {
+        let abweichung = controller_ms - self.ms();
+        // Einzelne Messungen schwanken um die USB-Laufzeit, deshalb nur sanft nachziehen
+        let schritt = if abweichung.abs() > 100.0 { abweichung } else { abweichung * 0.1 };
+        let alt = f64::from_bits(self.versatz.load(Ordering::Relaxed));
+        self.versatz.store((alt + schritt).to_bits(), Ordering::Relaxed);
+    }
+    /// Nummer des Bildes, das gerade zu sehen sein soll, und Millisekunden bis zum nächsten.
+    pub fn bild(&self, bilder: usize, ms: f64, versatz: f64) -> (usize, f64) {
+        let t = (self.ms() + versatz).rem_euclid(bilder as f64 * ms);
+        let n = ((t / ms) as usize).min(bilder - 1);
+        (n, (n + 1) as f64 * ms - t)
+    }
+}
+
+/// Jahr, Monat, Tag, Stunde, Minute, Sekunde
+pub fn ortszeit() -> [u16; 6] {
+    let mut t = [0u16; 8];
+    unsafe { GetLocalTime(&mut t) };
+    [t[0], t[1], t[3], t[4], t[5], t[6]]
+}
+
+// ---- Geräte ----
+
+/// Pfad der ersten angeschlossenen Geräteschnittstelle, deren Name den Text enthält.
+fn geraet_finden(klasse: &Guid, teil: &str) -> Option<Vec<u16>> {
+    unsafe {
+        let mut n = 0;
+        if CM_Get_Device_Interface_List_SizeW(&mut n, klasse, null(), 0) != 0 || n <= 1 {
+            return None;
+        }
+        let mut puffer = vec![0u16; n as usize];
+        if CM_Get_Device_Interface_ListW(klasse, null(), puffer.as_mut_ptr(), n, 0) != 0 {
+            return None;
+        }
+        puffer.split(|&c| c == 0).find(|p| String::from_utf16_lossy(p).to_ascii_lowercase().contains(teil)).map(|p| [p, &[0]].concat())
+    }
+}
+
+fn oeffnen(pfad: &[u16]) -> Result<Griff, io::Error> {
+    const UEBERLAPPEND: u32 = 0x4000_0000;
+    let h = unsafe { CreateFileW(pfad.as_ptr(), 0xC000_0000, 3, null(), 3, UEBERLAPPEND, null_mut()) };
+    if h == UNGUELTIG { Err(io::Error::last_os_error()) } else { Ok(Griff(h)) }
+}
+
+/// HID-Gerät mit Zeitgrenzen beim Lesen und Schreiben.
+pub struct Hid {
+    datei: Griff,
+    ereignis: Ereignis,
+}
+impl Hid {
+    pub fn neu(teil: &str, bezeichnung: &str) -> Ergebnis<Hid> {
+        let pfad = geraet_finden(&KLASSE_HID, teil).ok_or_else(|| format!("{bezeichnung} ist nicht angeschlossen"))?;
+        let datei = oeffnen(&pfad).map_err(|e| format!("{bezeichnung} lässt sich nicht öffnen ({e})"))?;
+        Ok(Hid { datei, ereignis: Ereignis::neu(true) })
+    }
+
+    fn auftrag(&self) -> Overlapped {
+        Overlapped { intern: 0, intern_hoch: 0, versatz: 0, ereignis: self.ereignis.0 .0 }
+    }
+
+    /// Ergebnis: Zahl der Bytes oder None, wenn die Zeit abgelaufen ist.
+    fn abschliessen(&self, o: &mut Overlapped, sofort: i32, ms: u32) -> Ergebnis<Option<usize>> {
+        const LAEUFT: i32 = 997;
+        const ABGEBROCHEN: i32 = 995;
+        if sofort == 0 && io::Error::last_os_error().raw_os_error() != Some(LAEUFT) {
+            return Err(fehler("USB-Übertragung fehlgeschlagen"));
+        }
+        if !self.ereignis.warten(ms) {
+            unsafe { CancelIoEx(self.datei.0, o) };
+        }
+        // Wartet auch nach einem Abbruch, bis Windows Puffer und Struktur nicht mehr benutzt
+        let mut n = 0;
+        if unsafe { GetOverlappedResult(self.datei.0, o, &mut n, 1) } != 0 {
+            return Ok(Some(n as usize));
+        }
+        if io::Error::last_os_error().raw_os_error() == Some(ABGEBROCHEN) { Ok(None) } else { Err(fehler("USB-Übertragung fehlgeschlagen")) }
+    }
+
+    pub fn schreiben(&self, daten: &[u8]) -> Ergebnis<()> {
+        let mut o = self.auftrag();
+        let sofort = unsafe { WriteFile(self.datei.0, daten.as_ptr(), daten.len() as u32, null_mut(), &mut o) };
+        self.abschliessen(&mut o, sofort, 1000)?.map(|_| ()).ok_or_else(|| "Das USB-Gerät nimmt keine Daten an".into())
+    }
+
+    pub fn lesen(&self, puffer: &mut [u8], ms: u32) -> Ergebnis<Option<usize>> {
+        let mut o = self.auftrag();
+        let sofort = unsafe { ReadFile(self.datei.0, puffer.as_mut_ptr(), puffer.len() as u32, null_mut(), &mut o) };
+        self.abschliessen(&mut o, sofort, ms)
+    }
+}
+
+/// USB-Gerät am Microsoft-Treiber WinUSB, Endpunkt 1 in beide Richtungen, 64-Byte-Pakete.
+pub struct WinUsb {
+    usb: Handle,
+    _datei: Griff,
+}
+unsafe impl Send for WinUsb {}
+impl WinUsb {
+    pub fn neu(klasse: &Guid, teil: &str, bezeichnung: &str) -> Ergebnis<WinUsb> {
+        let pfad = geraet_finden(klasse, teil).ok_or_else(|| format!("{bezeichnung} ist nicht angeschlossen"))?;
+        let datei = oeffnen(&pfad).map_err(|e| format!("{bezeichnung} lässt sich nicht öffnen, läuft L-Connect noch? ({e})"))?;
+        let mut usb = null_mut();
+        if unsafe { WinUsb_Initialize(datei.0, &mut usb) } == 0 {
+            return Err(fehler(&format!("{bezeichnung} lässt sich nicht öffnen, läuft L-Connect noch?")));
+        }
+        for (rohr, ms) in [(0x01u8, 200u32), (0x81, 60)] {
+            unsafe { WinUsb_SetPipePolicy(usb, rohr, 3, 4, &ms) };
+        }
+        Ok(WinUsb { usb, _datei: datei })
+    }
+
+    pub fn senden(&self, paket: &[u8; 64]) -> Ergebnis<()> {
+        let mut n = 0;
+        if unsafe { WinUsb_WritePipe(self.usb, 0x01, paket.as_ptr(), 64, &mut n, null_mut()) } == 0 { Err(fehler("USB-Senden fehlgeschlagen")) } else { Ok(()) }
+    }
+
+    /// Verwirft Altes, sendet die Anfrage und liest bis zur gewünschten Länge oder bis nichts mehr kommt.
+    pub fn fragen(&self, anfrage: &[u8; 64], laenge: usize) -> Ergebnis<Vec<u8>> {
+        unsafe { WinUsb_FlushPipe(self.usb, 0x81) };
+        self.senden(anfrage)?;
+        let mut antwort = Vec::with_capacity(laenge + 64);
+        while antwort.len() < laenge {
+            let (mut paket, mut n) = ([0u8; 64], 0);
+            if unsafe { WinUsb_ReadPipe(self.usb, 0x81, paket.as_mut_ptr(), 64, &mut n, null_mut()) } == 0 || n == 0 {
+                break;
+            }
+            antwort.extend(&paket[..n as usize]);
+        }
+        antwort.resize(laenge, 0);
+        Ok(antwort)
+    }
+}
+impl Drop for WinUsb {
+    fn drop(&mut self) {
+        unsafe { WinUsb_Free(self.usb) };
+    }
+}
+
+// ---- BIOS-Schnittstelle ----
+
+/// Nur auf diesem Mainboard ist die Belegung des Lüfterchips bekannt
+pub const MAINBOARD: &str = "ROG CROSSHAIR VIII DARK HERO";
+
+/// Ports und Lüfterchip über die WMI-Schnittstelle des ASUS-BIOS, ohne Umweg über den WMI-Dienst.
+/// Braucht Adminrechte, aber weder Treiber noch ASUS-Software.
+pub struct Bios {
+    block: Handle,
+    instanz: Vec<u16>,
+}
+unsafe impl Send for Bios {}
+impl Bios {
+    pub fn neu() -> Ergebnis<Bios> {
+        if registry_text(HKLM, r"HARDWARE\DESCRIPTION\System\BIOS", "BaseBoardProduct").as_deref() != Some(MAINBOARD) {
+            return Err(format!("Diese Steuerung ist nur für das {MAINBOARD} gedacht"));
+        }
+        let klasse = Guid(0x466747A0, 0x70EC, 0x11DE, [0x8A, 0x39, 0x08, 0x00, 0x20, 0x0C, 0x9A, 0x66]);
+        let mut block = null_mut();
+        match unsafe { WmiOpenBlock(&klasse, 0x10, &mut block) } {
+            0 => Ok(Bios { block, instanz: weit(r"ACPI\PNP0C14\ASUSWMI_0") }),
+            f => Err(format!("Die BIOS-Schnittstelle lässt sich nicht öffnen (Fehler {f})")),
+        }
+    }
+
+    fn aufruf(&self, methode: &[u8; 4], ein: &[u8]) -> Ergebnis<u8> {
+        let (mut aus, mut n) = ([0u8; 16], 16);
+        match unsafe { WmiExecuteMethodW(self.block, self.instanz.as_ptr(), u32::from_le_bytes(*methode), ein.len() as u32, ein.as_ptr(), &mut n, aus.as_mut_ptr()) } {
+            0 => Ok(aus[0]),
+            f => Err(format!("BIOS-Aufruf fehlgeschlagen (Fehler {f})")),
+        }
+    }
+
+    pub fn port_lesen(&self, port: u16) -> Ergebnis<u8> {
+        self.aufruf(b"BOIR", &port.to_le_bytes())
+    }
+    pub fn port_schreiben(&self, port: u16, wert: u8) -> Ergebnis<()> {
+        let p = port.to_le_bytes();
+        self.aufruf(b"BOIW", &[p[0], p[1], wert]).map(|_| ())
+    }
+    pub fn chip_lesen(&self, bank: u8, register: u8) -> Ergebnis<u8> {
+        self.aufruf(b"MWHR", &[bank, register])
+    }
+    pub fn chip_schreiben(&self, bank: u8, register: u8, wert: u8) -> Ergebnis<()> {
+        self.aufruf(b"MWHW", &[bank, register, wert]).map(|_| ())
+    }
+}
+impl Drop for Bios {
+    fn drop(&mut self) {
+        unsafe { WmiCloseBlock(self.block) };
+    }
+}
+
+// ---- Registry und Prozesse ----
+
+pub const HKCU: isize = 0x8000_0001u32 as i32 as isize;
+pub const HKLM: isize = 0x8000_0002u32 as i32 as isize;
+
+pub fn registry_text(wurzel: isize, pfad: &str, name: &str) -> Option<String> {
+    let (mut p, mut n) = ([0u16; 1024], 2048u32);
+    let f = unsafe { RegGetValueW(wurzel, weit(pfad).as_ptr(), weit(name).as_ptr(), 2, null_mut(), p.as_mut_ptr(), &mut n) };
+    (f == 0).then(|| text(&p))
+}
+
+pub fn registry_schluessel(wurzel: isize, pfad: &str) -> Vec<String> {
+    let mut namen = vec![];
+    unsafe {
+        let mut h = 0;
+        if RegOpenKeyExW(wurzel, weit(pfad).as_ptr(), 0, 0x20019, &mut h) != 0 {
+            return namen;
+        }
+        for i in 0.. {
+            let (mut p, mut n) = ([0u16; 256], 256);
+            if RegEnumKeyExW(h, i, p.as_mut_ptr(), &mut n, null_mut(), null_mut(), null_mut(), null_mut()) != 0 {
+                break;
+            }
+            namen.push(text(&p));
+        }
+        RegCloseKey(h);
+    }
+    namen
+}
+
+fn text(p: &[u16]) -> String {
+    String::from_utf16_lossy(p.split(|&c| c == 0).next().unwrap_or(&[]))
+}
+
+/// Ruft die Funktion mit Name und Nummer jedes laufenden Prozesses auf.
+pub fn prozesse(mut f: impl FnMut(&str, u32)) {
+    unsafe {
+        let schnappschuss = Griff(CreateToolhelp32Snapshot(2, 0));
+        if schnappschuss.0 == UNGUELTIG {
+            return;
+        }
+        let mut e: Prozesseintrag = std::mem::zeroed();
+        e.groesse = std::mem::size_of::<Prozesseintrag>() as u32;
+        let mut weiter = Process32FirstW(schnappschuss.0, &mut e);
+        while weiter != 0 {
+            f(&text(&e.exe), e.pid);
+            weiter = Process32NextW(schnappschuss.0, &mut e);
+        }
+    }
+}
+
+pub fn prozesspfad(pid: u32) -> Option<String> {
+    // Diese eingeschränkte Abfrage reicht auch bei Spielen mit Anti-Cheat
+    let h = Griff(unsafe { OpenProcess(0x1000, 0, pid) });
+    let (mut p, mut n) = ([0u16; 1024], 1024);
+    (!h.0.is_null() && unsafe { QueryFullProcessImageNameW(h.0, 0, p.as_mut_ptr(), &mut n) } != 0).then(|| text(&p))
+}
+
+/// Prozesse mit sichtbarem Fenster.
+pub fn fensterprozesse() -> Vec<u32> {
+    extern "system" fn jedes(h: Handle, p: isize) -> i32 {
+        unsafe {
+            if IsWindowVisible(h) != 0 {
+                let mut pid = 0;
+                GetWindowThreadProcessId(h, &mut pid);
+                (*(p as *mut Vec<u32>)).push(pid);
+            }
+        }
+        1
+    }
+    let mut pids: Vec<u32> = vec![];
+    unsafe { EnumWindows(jedes, &mut pids as *mut _ as isize) };
+    pids.sort_unstable();
+    pids.dedup();
+    pids
+}

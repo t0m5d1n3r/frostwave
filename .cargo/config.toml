@@ -1,0 +1,4 @@
+# Der GNU-Linker lässt bei mehreren Importdateien derselben DLL Funktionen ohne Zuordnung, lld nicht
+[target.x86_64-pc-windows-gnu]
+linker = "rust-lld"
+rustflags = ["-C", "linker-flavor=ld.lld"]

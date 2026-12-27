@@ -1,0 +1,724 @@
+//! Hält Lüfter, Pumpe und Beleuchtung auf den Sollwerten. Je ein Thread für Lüfter und Pumpe, Mainboard-LEDs,
+//! RAM und Tastatur; jedes Gerät wird nur von genau einem davon angesprochen.
+
+use crate::{drossel::Drosselschutz, effekte::{self, Animation}, konfig::*, luefter::*, ram::{self, RamLicht}, spiele::Spielerkennung, system::*, usblicht::{Aura, Tastatur, SPALTEN}};
+use std::{
+    collections::{BTreeMap, HashMap, VecDeque},
+    fs,
+    io::Write,
+    path::PathBuf,
+    sync::{atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed}, Arc, Mutex, OnceLock},
+    thread::{self, sleep, JoinHandle},
+    time::{Duration, Instant},
+};
+
+/// Eine Fassung der Einstellungen: wie gewählt und wie gerade wirksam.
+pub struct Stand {
+    pub k: Konfig,
+    w: Konfig,
+    nr: u64,
+}
+
+#[derive(Clone, Default)]
+pub struct Status {
+    pub spiel: Option<String>,
+    /// Adresse, Anzahl der Lüfter, Drehzahlen
+    pub gruppen: Vec<(String, usize, Vec<i32>)>,
+    pub luefter_soll: i32,
+    pub pumpe_upm: Option<i32>,
+    pub pumpe_soll: i32,
+    pub cpu: Option<i32>,
+    pub hinweise: BTreeMap<&'static str, String>,
+    pub schutz: bool,
+    /// Anteil der zusätzlichen Kühlung durch den Drosselschutz, 0 bis 1, und restliche Haltezeit in Sekunden
+    pub drossel: f64,
+    pub drossel_rest: f64,
+    pub dunkel: bool,
+}
+
+/// Messwerte alle 5 Sekunden: CPU-Temperatur, Lüfter- und Pumpendrehzahl.
+pub type Messung = (i32, i32, i32);
+const VERLAUF_LAENGE: usize = 720;
+
+const LCONNECT: u32 = 1;
+const ASUS_LUEFTER: u32 = 2;
+const ASUS_LICHT: u32 = 4;
+
+pub struct Kern {
+    ordner: PathBuf,
+    stand: Mutex<Arc<Stand>>,
+    nr: AtomicU64,
+    status: Mutex<Status>,
+    verlauf: Mutex<VecDeque<Messung>>,
+    meldungen: Mutex<Vec<String>>,
+    /// Wird nach jeder neuen Meldung aufgerufen
+    pub melder: OnceLock<Box<dyn Fn() + Send + Sync>>,
+    takt: Takt,
+    ende: Ereignis,
+    wecken: Ereignis,
+    herstellerprogramme: AtomicU32,
+    /// Zählt hoch, wenn alle Geräte neu eingerichtet werden müssen
+    neustarts: AtomicU32,
+    pub gesperrt: AtomicBool,
+    pub bildschirm_aus: AtomicBool,
+    dunkel: AtomicBool,
+    im_spiel: AtomicBool,
+    protokoll: Mutex<()>,
+}
+
+/// Zieldrehzahl je Gruppe und Pumpenleistung.
+struct Soll {
+    upm: i32,
+    /// Es gelten die normalen Werte je Gruppe
+    normal: bool,
+    pumpe: i32,
+}
+
+const LEISE: Spielwerte = Spielwerte { upm: 600, pumpe: 25 };
+const LEISTUNG: Spielwerte = Spielwerte { upm: MAX_UPM, pumpe: 100 };
+
+fn soll(k: &Konfig, spiel: Option<&str>) -> Soll {
+    let fest = |w: Spielwerte| Soll { upm: w.upm, normal: false, pumpe: w.pumpe };
+    match (k.profil, spiel) {
+        (Profil::Leise, _) => fest(LEISE),
+        (Profil::Leistung, _) => fest(LEISTUNG),
+        (Profil::Automatik, Some(s)) => fest(k.spielwerte.get(&s.to_lowercase()).copied().unwrap_or(Spielwerte { upm: k.spiel_luefter_upm, pumpe: k.spiel_pumpe_prozent })),
+        _ => Soll { upm: 0, normal: true, pumpe: k.pumpe_prozent },
+    }
+}
+
+/// Setzt einen Wert der Kurve stufig um, damit die Drehzahl nicht ständig nachgeregelt wird.
+fn stufe(alt: &mut i32, neu: f64, schritt: i32) -> i32 {
+    if (neu - *alt as f64).abs() >= schritt as f64 {
+        *alt = (neu / schritt as f64).round() as i32 * schritt;
+    }
+    *alt
+}
+
+/// Merkt sich, wann eine Aufgabe nach einem Fehler wieder an der Reihe ist.
+#[derive(Default)]
+struct Versuch(Option<Instant>);
+
+struct Regelung {
+    k: Arc<Kern>,
+    lian: Option<LianLi>,
+    pumpe: Option<Pumpe>,
+    animationen: HashMap<String, (Licht, usize, Animation, [u8; 4])>,
+    /// Zuletzt in den Lüftern abgelegte Werte
+    gespeichert: Option<String>,
+    erkennung: Spielerkennung,
+    spiel: Option<String>,
+    spiel_gesehen: Instant,
+    geprueft: Option<Instant>,
+    cpu: Option<i32>,
+    pumpe_upm: Option<i32>,
+    pumpe_gesetzt: i32,
+    temperatur: Option<f64>,
+    kurve_luefter: i32,
+    kurve_pumpe: i32,
+    drossel: Drosselschutz,
+    gemessen: Option<Instant>,
+    steht: u32,
+    schutz: bool,
+    /// Mehr als der Wert, bei dem die Pumpe stehen blieb; gilt, bis ihre Einstellungen sich ändern
+    pumpe_mindest: i32,
+    mindest_fuer: (i32, i32),
+}
+
+impl Kern {
+    pub fn neu(ordner: PathBuf) -> Arc<Kern> {
+        let geladen = Konfig::laden(&ordner.join("config.json"));
+        let k = geladen.clone().unwrap_or_default();
+        let kern = Arc::new(Kern {
+            stand: Mutex::new(Arc::new(Stand { w: k.wirksam(!k.licht_an), k, nr: 0 })),
+            ordner,
+            nr: AtomicU64::new(0),
+            status: Default::default(),
+            verlauf: Default::default(),
+            meldungen: Default::default(),
+            melder: OnceLock::new(),
+            takt: Takt::neu(),
+            ende: Ereignis::neu(true),
+            wecken: Ereignis::neu(false),
+            herstellerprogramme: AtomicU32::new(0),
+            neustarts: AtomicU32::new(0),
+            gesperrt: AtomicBool::new(false),
+            bildschirm_aus: AtomicBool::new(false),
+            dunkel: AtomicBool::new(false),
+            im_spiel: AtomicBool::new(false),
+            protokoll: Mutex::new(()),
+        });
+        if let Err(e) = geladen {
+            // Die unlesbare Datei aufheben, statt sie beim nächsten Speichern zu überschreiben
+            let _ = fs::copy(kern.ordner.join("config.json"), kern.ordner.join("config-unlesbar.json"));
+            kern.log(&format!("FEHLER Einstellungen nicht lesbar, es gelten die Vorgaben: {e}"));
+        }
+        kern
+    }
+
+    pub fn stand(&self) -> Arc<Stand> {
+        self.stand.lock().unwrap().clone()
+    }
+    pub fn status(&self) -> Status {
+        self.status.lock().unwrap().clone()
+    }
+    pub fn verlauf(&self) -> Vec<Messung> {
+        self.verlauf.lock().unwrap().iter().copied().collect()
+    }
+    pub fn takt(&self) -> &Takt {
+        &self.takt
+    }
+    pub fn meldungen_holen(&self) -> Vec<String> {
+        std::mem::take(&mut self.meldungen.lock().unwrap())
+    }
+    /// Aufbereitete Kopie des eigenen Bildes.
+    pub fn bilddatei(&self) -> PathBuf {
+        self.ordner.join("eigenes-bild.jpg")
+    }
+    pub fn logdatei(&self) -> PathBuf {
+        self.ordner.join("protokoll.txt")
+    }
+
+    /// Neue Einstellungen sofort anwenden.
+    pub fn uebernehmen(&self, k: Konfig) {
+        self.anwenden(Some(k));
+        self.wecken.setzen();
+    }
+
+    pub fn speichern(&self) -> Ergebnis<()> {
+        self.stand().k.speichern(&self.ordner.join("config.json")).map_err(|e| format!("Die Einstellungen ließen sich nicht speichern: {e}"))
+    }
+
+    fn anwenden(&self, neu: Option<Konfig>) {
+        let mut stand = self.stand.lock().unwrap();
+        let k = neu.unwrap_or_else(|| stand.k.clone());
+        let zeit = ortszeit();
+        let dunkel = !k.licht_an
+            || k.dunkel_bei_sperre && self.gesperrt.load(Relaxed)
+            || k.dunkel_bei_bildschirm_aus && self.bildschirm_aus.load(Relaxed)
+            || k.im_zeitplan(zeit[3] as i32 * 60 + zeit[4] as i32);
+        self.dunkel.store(dunkel, Relaxed);
+        let w = k.wirksam(dunkel);
+        if w == stand.w && k == stand.k {
+            return;
+        }
+        // Die Lichtthreads richten nur dann neu ein, wenn sich an der Beleuchtung etwas geändert hat
+        let licht = |k: &Konfig| (k.synchron, k.versatz_ms, k.mainboard.clone(), k.rgb.clone(), k.argb.clone(), k.ram.clone(), k.tastatur.clone());
+        let nr = stand.nr + (licht(&w) != licht(&stand.w)) as u64;
+        *stand = Arc::new(Stand { k, w, nr });
+        self.nr.store(nr, Relaxed);
+    }
+
+    /// Bildschirm, Sperre oder Energiezustand haben sich geändert.
+    pub fn lage_geaendert(&self) {
+        self.wecken.setzen();
+    }
+
+    /// Nach dem Energiesparmodus sind Geräte neu verbunden und der Chip evtl. zurückgesetzt.
+    pub fn nach_standby(&self) {
+        self.neustarts.fetch_add(1, Relaxed);
+        self.wecken.setzen();
+    }
+
+    pub fn start(self: &Arc<Kern>) -> Vec<JoinHandle<()>> {
+        self.log(concat!("Gestartet (Version ", env!("CARGO_PKG_VERSION"), ")"));
+        self.herstellerprogramme_suchen();
+        self.anwenden(None);
+        let faden = |name: &str, f: fn(Arc<Kern>)| {
+            let k = self.clone();
+            thread::Builder::new().name(name.into()).stack_size(256 * 1024).spawn(move || f(k)).expect("Thread")
+        };
+        vec![faden("Regelung", regelung), faden("Mainboard", board_schleife), faden("RAM", ram_schleife), faden("Tastatur", tastatur_schleife)]
+    }
+
+    /// Beendet die Überwachung; danach gelten wieder die normalen Werte.
+    pub fn stopp(&self, faeden: Vec<JoinHandle<()>>) {
+        self.ende.setzen();
+        faeden.into_iter().for_each(|f| drop(f.join()));
+        self.log("Beendet");
+    }
+
+    fn herstellerprogramme_suchen(&self) {
+        let mut gefunden = 0;
+        prozesse(|name, _| {
+            gefunden |= match name {
+                "L-Connect-Service.exe" => LCONNECT,
+                "AsusFanControlService.exe" | "AISuite3.exe" | "DipAwayMode.exe" => ASUS_LUEFTER,
+                "LightingService.exe" => ASUS_LICHT,
+                _ => 0,
+            }
+        });
+        self.herstellerprogramme.store(gefunden, Relaxed);
+    }
+
+    /// Führt eine Aufgabe aus, solange kein Herstellerdienst dieselbe Hardware bedient. Gleichzeitige Zugriffe
+    /// könnten sich in die Quere kommen. Nach Fehlern folgt der nächste Versuch in 5 Sekunden.
+    fn versuchen(&self, wer: &'static str, konflikt: u32, v: &mut Versuch, aufgabe: impl FnOnce() -> Ergebnis<()>) -> bool {
+        if v.0.is_some_and(|t| t > Instant::now()) {
+            return false;
+        }
+        let ergebnis = if self.herstellerprogramme.load(Relaxed) & konflikt != 0 {
+            Err(format!("wartet, solange {} läuft", ["L-Connect", "die ASUS-Lüftersteuerung", "", "der ASUS-Lichtdienst"][konflikt as usize - 1]))
+        } else {
+            aufgabe()
+        };
+        let Err(e) = ergebnis else {
+            v.0 = None;
+            if self.status.lock().unwrap().hinweise.remove(wer).is_some() {
+                self.log(&format!("{wer}: wieder in Ordnung"));
+            }
+            return true;
+        };
+        v.0 = Some(Instant::now() + Duration::from_secs(5));
+        let alt = self.status.lock().unwrap().hinweise.insert(wer, e.clone());
+        if alt.as_ref() != Some(&e) {
+            self.log(&format!("{} {wer}: {e}", if e.starts_with("wartet") { "Hinweis" } else { "FEHLER" }));
+        }
+        false
+    }
+
+    fn melden(&self, text: &str) {
+        self.log(text);
+        self.meldungen.lock().unwrap().push(text.into());
+        if let Some(f) = self.melder.get() {
+            f();
+        }
+    }
+
+    pub fn log(&self, text: &str) {
+        let _einer = self.protokoll.lock().unwrap();
+        let datei = self.logdatei();
+        if fs::metadata(&datei).is_ok_and(|m| m.len() > 500_000) {
+            let _ = fs::rename(&datei, datei.with_extension("alt.txt"));
+        }
+        let t = ortszeit();
+        if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(datei) {
+            let _ = writeln!(f, "{:04}-{:02}-{:02} {:02}:{:02}:{:02}  {text}\r", t[0], t[1], t[2], t[3], t[4], t[5]);
+        }
+    }
+
+    // Im Gerät dauerhaft gespeichert wird nur bei einer Änderung, nicht bei jedem Start: das schont dessen Speicher.
+    fn einmalig(&self, geraet: &str, licht: &impl serde::Serialize, tun: impl FnOnce(bool) -> Ergebnis<()>) -> Ergebnis<()> {
+        let datei = self.ordner.join(format!("gespeichert-{geraet}.txt"));
+        let soll = serde_json::to_string(licht).unwrap_or_default();
+        // Dunkelheit ist nur vorübergehend und gehört nicht in den Speicher der Geräte
+        let neu = !self.dunkel.load(Relaxed) && fs::read_to_string(&datei).ok().as_ref() != Some(&soll);
+        tun(neu)?;
+        if neu {
+            let _ = fs::write(datei, soll);
+        }
+        Ok(())
+    }
+
+    /// Zeigt laufend das jeweils aktuelle Bild, bis sich die Beleuchtung ändert. Kommt das Gerät nicht mit, fallen
+    /// Bilder aus, der Takt bleibt.
+    fn mitspielen(&self, wer: &str, s: &Stand, konflikt: u32, licht: &Licht, leds: usize, ms: f64, mut zeigen: impl FnMut(&[u8]) -> Ergebnis<()>) -> Ergebnis<()> {
+        let wecker = Wecker::neu();
+        let grund = effekte::streifen(licht, leds, true);
+        let neustart = self.neustarts.load(Relaxed);
+        let mut gezaehlt = Some((Instant::now(), 0));
+        loop {
+            // Im Spiel höchstens 10 Bilder je Sekunde, damit dem Spiel möglichst wenig Rechenzeit fehlt
+            let spiel = self.im_spiel.load(Relaxed);
+            let a = grund.abgetastet(if spiel { 100.0 } else { ms }, effekte::finden(&licht.effekt).weich);
+            let mut vorher = usize::MAX;
+            while spiel == self.im_spiel.load(Relaxed) {
+                if self.nr.load(Relaxed) != s.nr || self.neustarts.load(Relaxed) != neustart || self.herstellerprogramme.load(Relaxed) & konflikt != 0 {
+                    return Ok(());
+                }
+                let (n, bis) = self.takt.bild(a.bilder, a.ms, s.w.versatz_ms as f64);
+                if n != vorher {
+                    zeigen(a.bild(n))?;
+                    vorher = n;
+                    if let Some((seit, bilder)) = &mut gezaehlt {
+                        *bilder += 1;
+                        if *bilder == 100 {
+                            self.log(&format!("{wer}: {:.0} Bilder je Sekunde", 99.0 / seit.elapsed().as_secs_f64()));
+                            gezaehlt = None;
+                        }
+                    }
+                }
+                let warten = if a.bilder == 1 { 500.0 } else { self.takt.bild(a.bilder, a.ms, s.w.versatz_ms as f64).1.min(bis).clamp(1.0, 500.0) };
+                if self.ende.warten(0) || wecker.warten(&self.ende, (warten * 1000.0) as u64) {
+                    return Ok(());
+                }
+            }
+        }
+    }
+}
+
+// ---- Lüfter, Pumpe, Spielerkennung ----
+
+fn regelung(k: Arc<Kern>) {
+    let mut r = Regelung {
+        lian: None, pumpe: None, animationen: HashMap::new(), gespeichert: None, erkennung: Default::default(), spiel: None,
+        spiel_gesehen: Instant::now(), geprueft: None, cpu: None, pumpe_upm: None, pumpe_gesetzt: 0, temperatur: None,
+        kurve_luefter: 0, kurve_pumpe: 0, drossel: Default::default(), gemessen: None, steht: 0, schutz: false, pumpe_mindest: MIN_PUMPE, mindest_fuer: (0, 0), k: k.clone(),
+    };
+    let (mut vl, mut vp) = (Versuch::default(), Versuch::default());
+    let mut neustarts = 0;
+    let mut runde = 0u32;
+    loop {
+        if neustarts != k.neustarts.load(Relaxed) {
+            neustarts = k.neustarts.load(Relaxed);
+            (r.lian, r.pumpe, vl, vp) = (None, None, Versuch::default(), Versuch::default());
+        }
+        k.anwenden(None);
+        r.durchlauf(&mut vl, &mut vp);
+        if runde % 5 == 0 {
+            let s = k.status.lock().unwrap();
+            let alle: Vec<i32> = s.gruppen.iter().flat_map(|g| g.2.iter().copied()).collect();
+            let messung = (s.cpu.unwrap_or(0), alle.iter().sum::<i32>() / alle.len().max(1) as i32, s.pumpe_upm.unwrap_or(0));
+            drop(s);
+            let mut v = k.verlauf.lock().unwrap();
+            if v.len() == VERLAUF_LAENGE {
+                v.pop_front();
+            }
+            v.push_back(messung);
+        }
+        runde += 1;
+        if Ereignis::eines(&[&k.ende, &k.wecken], 1000) == Some(0) {
+            break;
+        }
+    }
+
+    // Ohne das Programm sollen die normalen Werte gelten
+    (r.spiel, r.schutz, r.temperatur) = (None, false, None);
+    let mut normal = k.stand().k.clone();
+    (normal.profil, normal.schutz_aktiv, normal.drosselschutz) = (Profil::Manuell, false, false);
+    // Ohne das Programm bemerkt niemand eine stehende Pumpe
+    normal.pumpe_prozent = normal.pumpe_prozent.max(20);
+    for i in 0..5 {
+        // Funk kann einzelne Pakete verlieren
+        let fertig = r.luefter(&normal).unwrap_or(true);
+        if i == 0 {
+            let _ = r.pumpe_setzen(&normal);
+        }
+        if fertig {
+            break;
+        }
+        sleep(Duration::from_millis(500));
+    }
+}
+
+impl Regelung {
+    fn durchlauf(&mut self, vl: &mut Versuch, vp: &mut Versuch) {
+        let kern = self.k.clone();
+        let k = &kern.stand().k;
+        self.spiel_pruefen(k);
+        if !kern.versuchen("Pumpe", ASUS_LUEFTER, vp, || self.pumpe_setzen(k)) {
+            (self.pumpe, self.pumpe_upm, self.cpu) = (None, None, None);
+        }
+        if !kern.versuchen("Lüfter", LCONNECT, vl, || self.luefter(k).map(|_| ())) {
+            self.lian = None;
+        }
+        let mut s = kern.status.lock().unwrap();
+        s.spiel = self.spiel.clone();
+        s.gruppen = self.lian.iter().flat_map(|l| l.gruppen().map(|(n, g)| (n.clone(), g.anzahl, g.upm.clone()))).collect();
+        (s.pumpe_upm, s.cpu, s.pumpe_soll, s.schutz) = (self.pumpe_upm, self.cpu, self.pumpe_gesetzt, self.schutz);
+        s.dunkel = kern.dunkel.load(Relaxed);
+        let ziel = soll(k, self.spiel.as_deref());
+        (s.drossel, s.drossel_rest) = (self.drossel.anteil, self.drossel.rest);
+        s.luefter_soll = self.luefterziel(if ziel.normal { k.gruppen.values().map(|g| g.upm).max().unwrap_or(800) } else { ziel.upm });
+    }
+
+    fn spiel_pruefen(&mut self, k: &Konfig) {
+        if self.geprueft.is_some_and(|t| t.elapsed() < Duration::from_millis(2900)) {
+            return;
+        }
+        self.geprueft = Some(Instant::now());
+        self.k.herstellerprogramme_suchen();
+        if let Some(gefunden) = self.erkennung.laufendes(k) {
+            self.spiel_gesehen = Instant::now();
+            if self.spiel.as_ref() != Some(&gefunden) {
+                let w = soll(k, Some(&gefunden));
+                let text = if w.normal { "das Profil Manuell bleibt".into() } else { format!("{} U/min, Pumpe {} %", w.upm, w.pumpe) };
+                self.k.log(&format!("Spiel erkannt: {gefunden} -> {text}"));
+            }
+            self.spiel = Some(gefunden);
+        } else if self.spiel.is_some() && self.spiel_gesehen.elapsed() >= Duration::from_secs(k.wartezeit_nach_spielende_sekunden.max(0) as u64) {
+            self.k.log(&format!("Spiel beendet: {} -> normale Werte", self.spiel.take().unwrap_or_default()));
+        }
+        self.k.im_spiel.store(self.spiel.is_some(), Relaxed);
+    }
+
+    fn pumpe_setzen(&mut self, k: &Konfig) -> Ergebnis<()> {
+        if self.pumpe.is_none() {
+            self.pumpe = Some(Pumpe::neu()?);
+        }
+        let p = self.pumpe.as_ref().unwrap();
+        let cpu = p.cpu()?;
+        self.cpu = (1..=120).contains(&cpu).then_some(cpu);
+        self.pumpe_upm = Some(p.upm()?);
+        self.schutz_pruefen(k);
+
+        // Kurz anhaltende Spitzen der Temperatur sollen die Drehzahl nicht hochziehen; herunter geht es noch viel
+        // langsamer als herauf, damit die Lüfter nicht pendeln
+        self.temperatur = match (self.cpu, self.temperatur) {
+            (Some(t), Some(alt)) => Some(alt + (t as f64 - alt) * if t as f64 > alt { 0.15 } else { 0.015 }),
+            (Some(t), None) => Some(t as f64),
+            (None, _) => None,
+        };
+        match self.temperatur {
+            Some(t) if k.kurve_aktiv && k.profil != Profil::Manuell => {
+                stufe(&mut self.kurve_luefter, kurvenwert(&k.kurve_luefter, t), 50);
+                stufe(&mut self.kurve_pumpe, kurvenwert(&k.kurve_pumpe, t), 5);
+            }
+            _ => (self.kurve_luefter, self.kurve_pumpe) = (0, 0),
+        }
+        let ziel = if self.schutz { 100 } else { self.drossel.anheben(soll(k, self.spiel.as_deref()).pumpe.max(self.kurve_pumpe), 100) }.clamp(self.pumpe_mindest, 100);
+        if self.pumpe.as_ref().unwrap().setzen(ziel)? {
+            self.k.log(&format!("Pumpe: {ziel} % gesetzt"));
+        }
+        self.pumpe_gesetzt = ziel;
+        Ok(())
+    }
+
+    /// Drosselschutz und Schutz bei stehender Pumpe.
+    fn schutz_pruefen(&mut self, k: &Konfig) {
+        let dt = self.gemessen.replace(Instant::now()).map_or(0.0, |t| t.elapsed().as_secs_f64().min(5.0));
+        let vorher = self.drossel.anteil;
+        if !k.drosselschutz {
+            self.drossel = Default::default();
+        } else if let Some(t) = self.cpu {
+            self.drossel.schritt(t, k.drosselschutz_temperatur, k.drosselschutz_minuten, dt);
+            if self.drossel.anteil == 1.0 && vorher < 1.0 {
+                self.k.melden(&format!("Drosselschutz: Der Prozessor hat {t} °C erreicht. Lüfter und Pumpe laufen mindestens {:.0} Minuten auf voller Leistung.", self.drossel.rest / 60.0));
+            } else if self.drossel.anteil == 0.75 && vorher == 1.0 {
+                self.k.log("Drosselschutz: Der Prozessor ist abgekühlt, die Kühlung geht in Stufen zurück");
+            } else if self.drossel.anteil == 0.0 && vorher > 0.0 {
+                self.k.log("Drosselschutz beendet");
+            }
+        }
+
+        self.steht = if self.pumpe_upm.is_some_and(|u| u < 300) { self.steht + 1 } else { 0 };
+        if self.mindest_fuer != (k.pumpe_prozent, k.spiel_pumpe_prozent) {
+            (self.mindest_fuer, self.pumpe_mindest) = ((k.pumpe_prozent, k.spiel_pumpe_prozent), MIN_PUMPE);
+        }
+        if k.schutz_aktiv && self.steht >= 10 && !self.schutz {
+            self.schutz = true;
+            // Danach nicht wieder auf denselben zu kleinen Wert zurück, sonst ginge es ständig hin und her
+            self.pumpe_mindest = (self.pumpe_gesetzt + 5).clamp(MIN_PUMPE, 100);
+            self.k.melden(&format!("Pumpenschutz: Bei {} % dreht sich die Wasserpumpe nicht ({} U/min). Sie läuft jetzt kurz mit voller Leistung an und bekommt danach mindestens {} %.", self.pumpe_gesetzt, self.pumpe_upm.unwrap_or(0), self.pumpe_mindest));
+        } else if self.schutz && (!k.schutz_aktiv || self.steht == 0) {
+            self.schutz = false;
+            self.k.melden("Schutz beendet: Die Wasserpumpe läuft wieder.");
+        }
+    }
+
+    fn luefterziel(&self, grund: i32) -> i32 {
+        if self.schutz { MAX_UPM } else { self.drossel.anheben(grund.max(self.kurve_luefter), MAX_UPM) }
+    }
+
+    /// Ergebnis: Haben alle Gruppen ihre Werte übernommen?
+    fn luefter(&mut self, k: &Konfig) -> Ergebnis<bool> {
+        if self.lian.is_none() {
+            self.lian = Some(LianLi::neu()?);
+        }
+        let l = self.lian.as_mut().unwrap();
+        l.abfragen(&self.k.takt)?;
+        let ziel = soll(k, self.spiel.as_deref());
+        let dunkel = self.k.dunkel.load(Relaxed);
+        let namen: Vec<(String, usize)> = l.gruppen().map(|(n, g)| (n.clone(), g.anzahl)).collect();
+        let (mut fertig, mut normal) = (true, ziel.normal && !self.schutz && !dunkel);
+        for (name, anzahl) in &namen {
+            let eigene = k.gruppe(name).upm;
+            let grund = if ziel.normal { eigene } else { ziel.upm };
+            let upm = if self.schutz { MAX_UPM } else { self.drossel.anheben(grund.max(self.kurve_luefter), MAX_UPM) };
+            normal &= upm == eigene;
+            fertig &= l.drehzahl(name, upm)?;
+
+            let licht = if dunkel { Licht::aus() } else { k.luefter_licht(name) };
+            let aktuell = self.animationen.get(name).is_some_and(|a| a.0 == licht && a.1 == *anzahl);
+            if !aktuell {
+                let a = effekte::erzeugen(&licht, *anzahl);
+                let kennung = a.kennung();
+                self.animationen.insert(name.clone(), (licht, *anzahl, a, kennung));
+            }
+            let a = &self.animationen[name];
+            fertig &= l.licht(name, &a.2, a.3)?;
+        }
+        l.uhr()?;
+        // Nur die normalen Werte dauerhaft in den Lüftern ablegen, nie die vorübergehenden, und nur nach einer Änderung
+        if fertig && normal && !namen.is_empty() {
+            let werte: Vec<_> = namen.iter().map(|(n, _)| (n, k.gruppe(n).upm, k.luefter_licht(n))).collect();
+            let werte = serde_json::to_string(&werte).unwrap_or_default();
+            let datei = self.k.ordner.join("gespeichert-luefter.txt");
+            if self.gespeichert.is_none() {
+                self.gespeichert = Some(fs::read_to_string(&datei).unwrap_or_default());
+            }
+            if self.gespeichert.as_ref() != Some(&werte) {
+                l.speichern()?;
+                let _ = fs::write(datei, &werte);
+                self.gespeichert = Some(werte);
+                self.k.log("Lüfter: Einstellungen übertragen und im Lüfter gespeichert");
+            }
+        }
+        Ok(fertig)
+    }
+}
+
+// ---- Beleuchtung ----
+
+fn board_schleife(k: Arc<Kern>) {
+    let (mut v, mut aura, mut gemeldet) = (Versuch::default(), None, false);
+    while !k.ende.warten(0) {
+        let s = k.stand();
+        let ok = k.versuchen("Mainboard-LEDs", ASUS_LICHT, &mut v, || {
+            if aura.is_none() {
+                aura = Some(Aura::neu()?);
+            }
+            let a: &mut Aura = aura.as_mut().unwrap();
+            if !gemeldet {
+                k.log(&format!("Mainboard-LEDs: {}", a.aufbau()));
+                gemeldet = true;
+            }
+            k.einmalig("mainboard", &(&s.w.mainboard, &s.w.rgb, &s.w.argb), |neu| if neu { a.eigenbetrieb(&s.w, true) } else { Ok(()) })?;
+            a.einrichten(&s.w)
+        }) && k.versuchen("Mainboard-LEDs", ASUS_LICHT, &mut v, || board_abspielen(&k, &s, aura.as_mut().unwrap()));
+        if !ok {
+            aura = None;
+            k.ende.warten(1000);
+        }
+    }
+    // Beim Beenden den Controller wieder allein weiterleuchten lassen
+    if let Some(a) = &mut aura {
+        let _ = a.eigenbetrieb(&k.stand().w, false);
+    }
+}
+
+fn board_abspielen(k: &Kern, s: &Stand, a: &mut Aura) -> Ergebnis<()> {
+    let wecker = Wecker::neu();
+    let neustart = k.neustarts.load(Relaxed);
+    while k.nr.load(Relaxed) == s.nr && k.herstellerprogramme.load(Relaxed) & ASUS_LICHT == 0 {
+        if k.neustarts.load(Relaxed) != neustart {
+            return Err("wartet nach dem Energiesparmodus auf den Controller".into());
+        }
+        let warten = a.abspielen(&k.takt, s.w.versatz_ms as f64)?;
+        if wecker.warten(&k.ende, (warten * 1000.0) as u64) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn ram_schleife(k: Arc<Kern>) {
+    // Armoury Crate zeigt am RAM rund 15 Bilder je Sekunde; jedes weitere kostet Rechenzeit
+    const BILD_MS: f64 = 66.0;
+    let (mut v, mut ram, mut neustart) = (Versuch::default(), None, 0);
+    while !k.ende.warten(0) {
+        let s = k.stand();
+        if neustart != k.neustarts.load(Relaxed) {
+            (neustart, ram) = (k.neustarts.load(Relaxed), None);
+        }
+        let ok = k.versuchen("RAM-LEDs", ASUS_LICHT, &mut v, || {
+            if ram.is_none() {
+                ram = Some(RamLicht::neu(Box::new(Bios::neu()?))?);
+            }
+            let r = ram.as_mut().unwrap();
+            if !s.w.synchron {
+                r.setzen(&s.w.ram)?;
+            }
+            k.log(&format!("RAM-LEDs: {} Module auf {} gesetzt{}", r.anzahl(), s.w.ram.effekt, if s.w.synchron { " (synchron)" } else { "" }));
+            Ok(())
+        }) && k.versuchen("RAM-LEDs", ASUS_LICHT, &mut v, || {
+            let r = ram.as_mut().unwrap();
+            if s.w.synchron { k.mitspielen("RAM-LEDs", &s, ASUS_LICHT, &s.w.ram, ram::LEDS_JE_MODUL, BILD_MS, |b| r.bild(b)) } else { k.stillhalten(&s, ASUS_LICHT) }
+        });
+        if !ok {
+            ram = None;
+            k.ende.warten(1000);
+        }
+    }
+    // Ohne das Programm sollen die Module selbst weiterleuchten
+    let s = k.stand();
+    if let (Some(r), true) = (&mut ram, s.w.synchron) {
+        let _ = r.setzen(&s.w.ram);
+    }
+}
+
+fn tastatur_schleife(k: Arc<Kern>) {
+    let (mut v, mut tastatur, mut neustart) = (Versuch::default(), None, 0);
+    while !k.ende.warten(0) {
+        let s = k.stand();
+        if neustart != k.neustarts.load(Relaxed) {
+            (neustart, tastatur) = (k.neustarts.load(Relaxed), None);
+        }
+        let ok = k.versuchen("Tastatur", ASUS_LICHT, &mut v, || {
+            if tastatur.is_none() {
+                tastatur = Some(Tastatur::neu()?);
+            }
+            let t: &mut Tastatur = tastatur.as_mut().unwrap();
+            // Auch im Synchronmodus einmal den ähnlichsten eigenen Effekt ablegen, für die Zeit ohne Programm
+            k.einmalig("tastatur", &s.w.tastatur, |neu| if neu || !s.w.synchron { t.setzen(&s.w.tastatur, neu) } else { Ok(()) })?;
+            k.log(&format!("Tastatur: {} gesetzt{}", s.w.tastatur.effekt, if s.w.synchron { " (synchron)" } else { "" }));
+            Ok(())
+        }) && k.versuchen("Tastatur", ASUS_LICHT, &mut v, || {
+            let t = tastatur.as_mut().unwrap();
+            if s.w.synchron { k.mitspielen("Tastatur", &s, ASUS_LICHT, &s.w.tastatur, SPALTEN, 52.0, |b| t.bild(b)) } else { k.stillhalten(&s, ASUS_LICHT) }
+        });
+        if !ok {
+            tastatur = None;
+            k.ende.warten(1000);
+        }
+    }
+    let s = k.stand();
+    if let (Some(t), true) = (&mut tastatur, s.w.synchron) {
+        let _ = t.setzen(&s.w.tastatur, false);
+    }
+}
+
+impl Kern {
+    /// Das Gerät spielt selbst; warten, bis sich etwas ändert.
+    fn stillhalten(&self, s: &Stand, konflikt: u32) -> Ergebnis<()> {
+        let neustart = self.neustarts.load(Relaxed);
+        while !self.ende.warten(500) && self.nr.load(Relaxed) == s.nr && self.neustarts.load(Relaxed) == neustart && self.herstellerprogramme.load(Relaxed) & konflikt == 0 {}
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leistung_ist_das_maximum() {
+        let k = Konfig { profil: Profil::Leistung, ..Default::default() };
+        for spiel in [None, Some("spiel.exe")] {
+            let s = soll(&k, spiel);
+            assert_eq!((s.upm, s.pumpe, s.normal), (MAX_UPM, 100, false));
+        }
+    }
+    #[test]
+    fn sollwerte() {
+        let mut k = Konfig::default();
+        let s = soll(&k, Some("Spiel.exe"));
+        assert_eq!((s.upm, s.pumpe, s.normal), (1200, 60, false));
+        assert!(soll(&k, None).normal && soll(&k, None).pumpe == 25);
+        k.spielwerte.insert("spiel.exe".into(), Spielwerte { upm: 900, pumpe: 50 });
+        assert_eq!(soll(&k, Some("Spiel.exe")).upm, 900);
+        k.profil = Profil::Manuell;
+        assert!(soll(&k, Some("Spiel.exe")).normal);
+    }
+
+    #[test]
+    fn kurven() {
+        let k = Konfig::default();
+        // Bis 80 °C darf die Kurve die Spielwerte nicht überschreiten
+        assert!(kurvenwert(&k.kurve_luefter, 80.0) <= 1200.0 && kurvenwert(&k.kurve_pumpe, 80.0) <= 60.0);
+        assert!(kurvenwert(&k.kurve_pumpe, 95.0) == 75.0 && kurvenwert(&k.kurve_pumpe, 50.0) == 5.0);
+        let mut w = 800;
+        assert_eq!((stufe(&mut w, 830.0, 50), stufe(&mut w, 861.0, 50), stufe(&mut w, 820.0, 50)), (800, 850, 850));
+    }
+
+    #[test]
+    fn zeitplan_und_alte_datei() {
+        let k = Konfig::lesen(r##"{"Automatik":false,"PumpeProzent":30,"Gemeinsam":{"Effekt":"Meteor","Farben":["#112233"]}}"##).unwrap();
+        assert!(k.profil == Profil::Manuell && k.pumpe_prozent == 30 && k.gemeinsam.farben.len() == 4);
+        let k = Konfig { zeitplan_aktiv: true, ..Default::default() };
+        assert!(k.im_zeitplan(23 * 60 + 5) && k.im_zeitplan(60) && !k.im_zeitplan(12 * 60));
+        assert_eq!(k.wirksam(true).ram.effekt, "Aus");
+        let text = serde_json::to_string(&k).unwrap();
+        assert_eq!(Konfig::lesen(&text).unwrap(), k);
+    }
+}
