@@ -3,10 +3,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/t0m5d1n3r/frostwave/releases/latest"><img src="https://img.shields.io/github/v/release/t0m5d1n3r/frostwave?style=for-the-badge&label=version&color=14a9ef&labelColor=0b1026" alt="Neueste Version"></a>
-  <img src="https://img.shields.io/badge/Windows-11-3f8cf3?style=for-the-badge&labelColor=0b1026" alt="Windows 11">
-  <img src="https://img.shields.io/badge/gebaut%20mit-Rust-5a6ff4?style=for-the-badge&logo=rust&logoColor=white&labelColor=0b1026" alt="Gebaut mit Rust">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/lizenz-GPL--2.0--or--later-6a55f5?style=for-the-badge&labelColor=0b1026" alt="Lizenz: GPL-2.0-or-later"></a>
+  <a href="https://github.com/t0m5d1n3r/frostwave/releases/latest"><img src="https://img.shields.io/github/v/release/t0m5d1n3r/frostwave?style=flat-square&label=version&color=14a9ef&labelColor=0b1026" alt="Neueste Version"></a>
+  <img src="https://img.shields.io/badge/Windows-11-3f8cf3?style=flat-square&labelColor=0b1026" alt="Windows 11">
+  <img src="https://img.shields.io/badge/Rust-nativ-5a6ff4?style=flat-square&logo=rust&logoColor=white&labelColor=0b1026" alt="Gebaut mit Rust">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/lizenz-GPL--2.0+-6a55f5?style=flat-square&labelColor=0b1026" alt="Lizenz: GPL-2.0-or-later"></a>
 </p>
 
 <p align="center">
