@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://github.com/t0m5d1n3r/frostwave/releases/latest"><img src="bilder/banner-de.svg" width="100%" alt="Frostwave: Lüfter, Pumpe und Licht. Erkannt. Ausgewählt. Läuft."></a>
+  <a href="https://github.com/t0m5d1n3r/frostwave/releases/latest"><img src="bilder/banner-de.svg" width="100%" alt="Frostwave: kühlt, wenn du spielst. Leise, wenn nicht."></a>
 </p>
 
 <p align="center">
@@ -16,53 +16,71 @@
 <p align="center"><a href="README.md">English</a> &nbsp;·&nbsp; <b>Deutsch</b></p>
 
 <p align="center">
-  <a href="#funktionen">Funktionen</a> · <a href="#schnellstart">Schnellstart</a> · <a href="#kompatibilität">Kompatibilität</a> · <a href="#fragen-und-antworten">Fragen</a> · <a href="#mitmachen">Mitmachen</a>
+  <a href="#warum-frostwave">Warum Frostwave</a> · <a href="#funktionen">Funktionen</a> · <a href="#schnellstart">Schnellstart</a> · <a href="#kompatibilität">Kompatibilität</a> · <a href="#fragen-und-antworten">Fragen</a> · <a href="#mitmachen">Mitmachen</a>
 </p>
 
 ---
 
-**Frostwave steuert Lüfter, Wasserpumpe und RGB-Licht mit einem kleinen Windows-Programm.** Es kühlt stärker, wenn du ein Spiel startest, und wird danach wieder leise. Ohne Konto, ohne Datensammeln, ohne eingebauten Browser.
+<h2 align="center">Dein PC weiß, wann du spielst. Deine Kühlung jetzt auch.</h2>
+
+**Startest du ein Spiel, drehen Lüfter und Pumpe auf. Hörst du auf, wird dein PC wieder leise.** Das macht Frostwave von allein. Dazu lässt es einen Lichteffekt über deine Geräte laufen und bringt dein eigenes GIF auf die Tastatur. Alles in einem einzigen Programm mit 1,8 MB.
+
+## Warum Frostwave
+
+| Vorteil | Was du davon hast |
+|---|---|
+| 🎮 **Reagiert auf Spiele, nicht nur auf Hitze** | Die Kühlung zieht an, sobald das Spiel startet. Kein Profil von Hand umschalten. |
+| 🧹 **Ein Programm statt drei** | Auf dem PC, für den es entstand, hat es L-Connect 3, AI Suite 3 und Armoury Crate ersetzt. |
+| 🌊 **Eine Welle, viele Marken** | Lian-Li-Lüfter, ASUS-Mainboard, G.Skill-RAM und ROG-Tastatur laufen im Takt. OpenRGB bringt weitere dazu. |
+| 🪶 **Kaum zu bemerken** | In Rust geschrieben. Etwa 1 % des Prozessors, während du spielst. |
+| 🔒 **Lässt Windows in Ruhe** | Installiert keinen Treiber und keinen Dienst. |
+| 📴 **Geht nie ins Internet** | Kein Konto, kein Datensammeln, keine Werbung. Der Code ist offen, du kannst es nachprüfen. |
 
 > [!IMPORTANT]
 > Frostwave ist noch jung. Getestet ist es auf einem einzigen PC; die [Kompatibilitätsliste](#kompatibilität) zeigt genau, was das umfasst. Bei allem anderen hilft [deine Rückmeldung](#mitmachen).
 
 ## Funktionen
 
-### Erkennt deine Hardware beim Setup
+### Kühlt, wenn du spielst. Leise, wenn nicht.
 
-Das Setup sucht Mainboard, Lüftersteuerungen, RAM, Tastatur und Maus. Du schaltest ein, was Frostwave steuern soll. Ändern kannst du das später auf der Seite System.
-
-<p align="center"><img src="bilder/setup-de.webp" width="560" alt="Animation des Setups mit Beispielgeräten: suchen, Geräte wählen, Optionen wählen, fertig"></p>
-
-### Merkt, wenn du spielst
-
-Startet ein Spiel, laufen die Lüfter mit 1200 U/min und die Pumpe mit 60 %. Danach gelten wieder die normalen Werte. Alles ist einstellbar, auch für jedes Spiel einzeln.
+Frostwave erkennt Spiele aus der Spieleliste von Windows, deiner Steam-Bibliothek und jedem Ordner, den du hinzufügst. Die Lüfter gehen auf 1200 U/min und die Pumpe auf 60 %, oder auf deine eigenen Werte, auch für jedes Spiel einzeln. Danach ist alles wieder wie vorher.
 
 <p align="center"><img src="bilder/spiel-de.svg" width="100%" alt="Animation: Startet ein Spiel, steigen die Lüfter von 800 auf 1200 U/min; danach geht es zurück"></p>
 
-### Schickt eine Welle durchs ganze Gehäuse
+### Eine Welle durchs ganze Gehäuse
 
-Lüfter, Mainboard, RAM und Tastatur zeigen synchron denselben Effekt. 22 Effekte stehen zur Wahl.
+Frostwave behandelt Lüfter, Mainboard, RAM und Tastatur wie eine einzige Fläche, auch wenn sie von verschiedenen Marken stammen. Eine Farbwelle läuft synchron durch alle hindurch. 22 Effekte stehen zur Wahl.
 
 <p align="center"><img src="bilder/licht.svg" width="100%" alt="Animation: Eine Farbwelle läuft durch Lüfter, RAM und Tastatur"></p>
 
-### Bringt dein Bild auf die Tastatur
+### Dein GIF auf deiner Tastatur
 
-Das Display der ROG Azoth zeigt laufend Temperaturen und Auslastung, die Uhrzeit, den Akkustand oder eine Animation. Wähle eine von sechs oder lade ein eigenes GIF oder Bild. Du siehst es, bevor du es überträgst.
+Das Display der ROG Azoth läuft ohne Armoury Crate: Temperaturen und Auslastung, Uhrzeit, Akkustand, sechs Animationen oder dein eigenes GIF. Du siehst es laufen, bevor du es überträgst.
 
 <p align="center"><img src="bilder/tastatur-de.webp" width="100%" alt="Animation: die Seite Tastatur mit laufender Vorschau von sechs Animationen und einem Feld zum Laden eines GIFs"></p>
 
-### Sieht aus, wie du willst
+### Schutz, der ruhig bleibt
 
-Wähle einen von zehn Skins, neu dabei sind Hologramm, Neo-City und Reaktor. Oder lade ein eigenes Bild: Frostwave schneidet es zu, sucht passende Farben aus und hält die Schrift lesbar.
+- **Drosselschutz:** Bei 90 °C läuft alles auf Maximum und geht danach langsam zurück. Kein Auf und Ab der Lüfter alle paar Sekunden.
+- **Pumpenschutz:** Bleibt die Pumpe stehen, läuft sie mit voller Leistung neu an, und du bekommst eine Warnung.
+- **Vorsichtig mit deiner Hardware:** Ungetestete Kühlgeräte bleiben aus, bis du sie einschaltest.
+
+### Sieht nach dir aus
+
+Zehn Skins, vom hellen Arktis bis zur Neonstadt bei Nacht. Oder lade dein eigenes Bild: Frostwave schneidet es zu, sucht passende Farben aus und hält die Schrift lesbar.
 
 <p align="center"><img src="bilder/skins-de.webp" width="100%" alt="Animation: Frostwave wechselt durch seine zehn Skins"></p>
 
+### Mit wenigen Klicks eingerichtet
+
+Das Setup findet Mainboard, Lüftersteuerungen, RAM, Tastatur und Maus. Du schaltest ein, was Frostwave steuern soll, fertig. Ändern kannst du es jederzeit.
+
+<p align="center"><img src="bilder/setup-de.webp" width="560" alt="Animation des Setups mit Beispielgeräten: suchen, Geräte wählen, Optionen wählen, fertig"></p>
+
 ### Und außerdem
 
-- **Drosselschutz:** Bei 90 °C läuft alles auf Maximum und geht danach langsam zurück, damit die Lüfter nicht ständig hoch- und runterdrehen.
-- **Pumpenschutz:** volle Kühlung und eine Warnung, wenn die Pumpe stehen bleibt.
-- **Profile und Kurven:** Automatik, Leise, Leistung und Manuell, dazu Kühlkurven zum Ziehen.
+- **Vier Profile:** Automatik, Leise, Leistung und Manuell, auch per Tastenkürzel.
+- **Kühlkurven,** die du mit der Maus ziehst.
 - **Dunkel, wenn du weg bist:** Das Licht geht aus, wenn der PC gesperrt ist, der Bildschirm aus ist oder nach Zeitplan.
 - **Deutsch und Englisch:** richtet sich nach Windows oder nach deiner Wahl.
 

@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://github.com/t0m5d1n3r/frostwave/releases/latest"><img src="bilder/banner-en.svg" width="100%" alt="Frostwave: fans, pump and lights. Detected. Picked. Running."></a>
+  <a href="https://github.com/t0m5d1n3r/frostwave/releases/latest"><img src="bilder/banner-en.svg" width="100%" alt="Frostwave: cool when you play, quiet when you don't."></a>
 </p>
 
 <p align="center">
@@ -16,53 +16,71 @@
 <p align="center"><b>English</b> &nbsp;·&nbsp; <a href="README.de.md">Deutsch</a></p>
 
 <p align="center">
-  <a href="#features">Features</a> · <a href="#quick-start">Quick start</a> · <a href="#compatibility">Compatibility</a> · <a href="#faq">FAQ</a> · <a href="#contributing">Contributing</a>
+  <a href="#why-frostwave">Why Frostwave</a> · <a href="#features">Features</a> · <a href="#quick-start">Quick start</a> · <a href="#compatibility">Compatibility</a> · <a href="#faq">FAQ</a> · <a href="#contributing">Contributing</a>
 </p>
 
 ---
 
-**Frostwave controls fans, water pump and RGB lighting from one small Windows app.** It cools harder when you start a game and goes quiet again when you quit. No account, no telemetry, no browser engine.
+<h2 align="center">Your PC knows when you play. Now your cooling does too.</h2>
+
+**Start a game and fans and pump speed up. Quit, and your PC goes quiet again.** Frostwave does that on its own, runs one light effect across your devices and puts your own GIF on your keyboard. All in a single 1.8 MB app.
+
+## Why Frostwave
+
+| Benefit | What you get |
+|---|---|
+| 🎮 **Reacts to games, not just to heat** | Cooling steps up as soon as the game starts. No profile to switch by hand. |
+| 🧹 **One app instead of three** | On the PC it was built for, it replaced L-Connect 3, AI Suite 3 and Armoury Crate. |
+| 🌊 **One wave, many brands** | Lian Li fans, ASUS board, G.Skill memory and ROG keyboard run in step. OpenRGB adds more. |
+| 🪶 **Hardly noticeable** | Written in Rust. About 1 % of the processor while you play. |
+| 🔒 **Leaves Windows alone** | Installs no driver and no service. |
+| 📴 **Never goes online** | No account, no telemetry, no ads. The code is open, so you can check. |
 
 > [!IMPORTANT]
 > Frostwave is young. It has been tested on one PC, and [the compatibility list](#compatibility) shows exactly what that covers. For everything else, [your report](#contributing) helps.
 
 ## Features
 
-### Finds your hardware during setup
+### Cool when you play, quiet when you don't
 
-Setup looks for motherboard, fan controllers, memory, keyboard and mouse. You switch on what Frostwave should control. You can change that later on the System page.
-
-<p align="center"><img src="bilder/setup-en.webp" width="560" alt="Animation of setup with example devices: search, pick devices, choose options, done"></p>
-
-### Knows when you play
-
-Start a game and the fans go to 1200 rpm, the pump to 60 %. Quit, and everything returns to normal. All values are adjustable, even per game.
+Frostwave recognises games from the Windows game list, your Steam library and any folder you add. Fans go to 1200 rpm and the pump to 60 %, or to whatever you choose, even per game. When you quit, everything returns to normal.
 
 <p align="center"><img src="bilder/spiel-en.svg" width="100%" alt="Animation: when a game starts, the fans go from 800 to 1200 rpm and back afterwards"></p>
 
-### Sends one wave through the whole case
+### One wave through the whole case
 
-Fans, motherboard, memory and keyboard show the same effect in sync. There are 22 effects to choose from.
+Frostwave treats fans, motherboard, memory and keyboard as one surface, even when they come from different brands. A colour wave runs through all of them in sync. Pick from 22 effects.
 
 <p align="center"><img src="bilder/licht.svg" width="100%" alt="Animation: one colour wave runs through fans, memory and keyboard"></p>
 
-### Puts your picture on the keyboard
+### Your GIF on your keyboard
 
-The display of the ROG Azoth shows live temperatures and load, the clock, the battery or an animation. Choose one of six, or load your own GIF or picture. You see it before you transfer it.
+The ROG Azoth display works without Armoury Crate: live temperatures and load, clock, battery, six animations or your own GIF. You see it move before you transfer it.
 
 <p align="center"><img src="bilder/tastatur-en.webp" width="100%" alt="Animation: the Keyboard page with moving previews of six animations and a button to load a GIF"></p>
 
-### Looks the way you like
+### Protection that stays calm
 
-Pick one of ten skins, now including Hologram, Neo-City and Reactor. Or load your own picture: Frostwave crops it, picks matching colours and keeps the text readable.
+- **Throttle guard:** at 90 °C everything goes to maximum, then steps down slowly. No fans surging up and down every few seconds.
+- **Pump protection:** if the pump stops, it restarts at full power and you get a warning.
+- **Careful with your hardware:** untested cooling devices stay off until you switch them on.
+
+### Looks like yours
+
+Ten skins, from bright Arctic to a neon city at night. Or load your own picture: Frostwave crops it, picks matching colours and keeps the text readable.
 
 <p align="center"><img src="bilder/skins-en.webp" width="100%" alt="Animation: Frostwave switching between its ten skins"></p>
 
+### Set up in a few clicks
+
+Setup finds your motherboard, fan controllers, memory, keyboard and mouse. Switch on what Frostwave should control, done. You can change it any time.
+
+<p align="center"><img src="bilder/setup-en.webp" width="560" alt="Animation of setup with example devices: search, pick devices, choose options, done"></p>
+
 ### And also
 
-- **Throttle guard:** at 90 °C everything goes to maximum, then steps down slowly so the fans don't keep surging.
-- **Pump protection:** full cooling and a warning if the pump stops.
-- **Profiles and curves:** automatic, quiet, performance and manual, plus draggable temperature curves.
+- **Four profiles:** automatic, quiet, performance and manual, also on keyboard shortcuts.
+- **Cooling curves** you shape by dragging.
 - **Dark when you are away:** lights go off when the PC is locked, when the screen is off or on a schedule.
 - **English and German:** follows Windows, or switch it yourself.
 
