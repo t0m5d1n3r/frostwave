@@ -16,6 +16,7 @@ body:
       label: Result / Ergebnis
       options:
         - Works / Funktioniert
+        - Detected, no control / Erkannt, aber nicht steuerbar
         - Works partly / Funktioniert teilweise
         - Does not work / Funktioniert nicht
         - Not detected / Wird nicht erkannt
@@ -25,14 +26,18 @@ body:
     id: details
     attributes:
       label: What did you see? / Was ist passiert?
-      description: For fans and pumps, please add the speed you set and the speed shown.
-    validations:
-      required: true
+      description: "Optional. For fans and pumps, please add the speed you set and the speed shown. / Freiwillig. Bei Lüftern und Pumpen bitte eingestellte und angezeigte Drehzahl."
+  - type: textarea
+    id: report
+    attributes:
+      label: Hardware report / Hardware-Bericht
+      description: "System page → No control yet. The report is on your clipboard, press Ctrl + V here. It has no serial numbers or names, and you can delete any line. / Seite System → Noch nicht steuerbar. Der Bericht ist in der Zwischenablage, hier Strg + V drücken. Er enthält keine Seriennummern oder Namen, und du kannst jede Zeile löschen."
+      render: text
   - type: input
     id: version
     attributes:
       label: Frostwave version / Version
-      placeholder: 1.2.0
+      placeholder: 1.5.0
     validations:
       required: true
   - type: textarea

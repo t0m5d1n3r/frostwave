@@ -124,6 +124,8 @@ struct Filter {
 extern "system" {
     fn CM_Get_Device_Interface_List_SizeW(n: *mut u32, klasse: *const Guid, id: *const u16, flags: u32) -> u32;
     fn CM_Get_Device_Interface_ListW(klasse: *const Guid, id: *const u16, puffer: *mut u16, n: u32, flags: u32) -> u32;
+    fn CM_Get_Device_ID_List_SizeW(n: *mut u32, filter: *const u16, flags: u32) -> u32;
+    fn CM_Get_Device_ID_ListW(filter: *const u16, puffer: *mut u16, n: u32, flags: u32) -> u32;
     fn CM_Register_Notification(f: *const Filter, zusatz: *const c_void, ruf: extern "system" fn(Handle, *const c_void, u32, *const c_void, u32) -> u32, h: *mut Handle) -> u32;
 }
 #[link(name = "winusb", kind = "raw-dylib")]
@@ -320,6 +322,19 @@ pub fn geraetewechsel_melden(f: fn()) {
     unsafe { CM_Register_Notification(&filter, f as *const c_void, ruf, &mut h) };
 }
 
+/// Kennungen aller angeschlossenen Geräte an einem Bus, etwa „USB“ oder „PCI“.
+pub fn geraete_kennungen(bus: &str) -> Vec<String> {
+    const VORHANDEN_AM_BUS: u32 = 0x101;
+    let (bus, mut n) = (weit(bus), 0);
+    unsafe {
+        if CM_Get_Device_ID_List_SizeW(&mut n, bus.as_ptr(), VORHANDEN_AM_BUS) != 0 {
+            return vec![];
+        }
+        let mut puffer = vec![0u16; n as usize];
+        if CM_Get_Device_ID_ListW(bus.as_ptr(), puffer.as_mut_ptr(), n, VORHANDEN_AM_BUS) != 0 { vec![] } else { texte(&puffer) }
+    }
+}
+
 /// SMBIOS-Tabellen des BIOS, leer, wenn es keine gibt.
 pub fn firmware_tabelle() -> Vec<u8> {
     let rsmb = u32::from_be_bytes(*b"RSMB");
@@ -363,7 +378,8 @@ pub struct HidAngaben {
     pub produkt: String,
     pub seite: u16,
     pub nutzung: u16,
-    /// Längen der Ausgabe- und Feature-Berichte einschließlich ihrer Nummer
+    /// Längen der Eingabe-, Ausgabe- und Feature-Berichte einschließlich ihrer Nummer
+    pub ein: usize,
     pub aus: usize,
     pub merkmal: usize,
     pub felder: Vec<HidFeld>,
@@ -398,7 +414,7 @@ pub fn hid_angaben(pfad: &[u16]) -> Option<HidAngaben> {
         const OK: i32 = 0x0011_0000;
         let mut c = [0u16; 32];
         if HidP_GetCaps(daten, &mut c) == OK {
-            (a.nutzung, a.seite, a.aus, a.merkmal) = (c[0], c[1], c[3] as usize, c[4] as usize);
+            (a.nutzung, a.seite, a.ein, a.aus, a.merkmal) = (c[0], c[1], c[2] as usize, c[3] as usize, c[4] as usize);
             let mut n = c[30];
             let mut werte = vec![std::mem::zeroed::<HidWert>(); n as usize];
             if n > 0 && HidP_GetValueCaps(2, werte.as_mut_ptr(), &mut n, daten) == OK {
@@ -705,6 +721,13 @@ pub fn registry_text(wurzel: isize, pfad: &str, name: &str) -> Option<String> {
     (f == 0).then(|| text(&p))
 }
 
+/// Mehrzeiliger Eintrag (REG_MULTI_SZ), leer, wenn es ihn nicht gibt.
+pub fn registry_liste(wurzel: isize, pfad: &str, name: &str) -> Vec<String> {
+    let (mut p, mut n) = ([0u16; 2048], 4096u32);
+    let f = unsafe { RegGetValueW(wurzel, weit(pfad).as_ptr(), weit(name).as_ptr(), 0x20, null_mut(), p.as_mut_ptr(), &mut n) };
+    if f == 0 { texte(&p) } else { vec![] }
+}
+
 pub fn registry_schluessel(wurzel: isize, pfad: &str) -> Vec<String> {
     let mut namen = vec![];
     unsafe {
@@ -726,6 +749,11 @@ pub fn registry_schluessel(wurzel: isize, pfad: &str) -> Vec<String> {
 
 fn text(p: &[u16]) -> String {
     String::from_utf16_lossy(p.split(|&c| c == 0).next().unwrap_or(&[]))
+}
+
+/// Mehrere Texte hintereinander, jeder mit einer Null am Ende
+fn texte(p: &[u16]) -> Vec<String> {
+    p.split(|&c| c == 0).filter(|t| !t.is_empty()).map(String::from_utf16_lossy).collect()
 }
 
 /// Ruft die Funktion mit Name und Nummer jedes laufenden Prozesses auf.

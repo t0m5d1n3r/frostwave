@@ -419,7 +419,7 @@ impl Ansicht {
                         let l = f.h * f.h / hoch;
                         ui.z.flaeche(r(a.x + a.b - 10.0, f.y + (f.h - l) * ui.scroll / (hoch - f.h), 4.0, l), 2.0, s.text.mit(0.4));
                     }
-                    ui.leise(tx("Später jederzeit änderbar: Seite System.", "You can change this any time on the System page."), r(a.x + 24.0, a.y + a.h - 38.0, a.b - 48.0, 26.0), 12.5, Lage::Links);
+                    ui.leise(tx("Später änderbar auf der Seite System. Fehlt ein Gerät, kannst du es dort melden.", "You can change this later on the System page, and report a missing device there."), r(a.x + 24.0, a.y + a.h - 38.0, a.b - 48.0, 26.0), 12.5, Lage::Links);
                 }
             }
             Stand::Frage if self.weg => {

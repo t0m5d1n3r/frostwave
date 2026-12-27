@@ -23,7 +23,7 @@
 
 <h2 align="center">Your PC knows when you play. Now your cooling does too.</h2>
 
-**Start a game and fans and pump speed up. Quit, and your PC goes quiet again.** Frostwave does that on its own, runs one light effect across your devices and puts your own GIF on your keyboard. All in a single 1.8 MB app.
+**Start a game and fans and pump speed up. Quit, and your PC goes quiet again.** Frostwave does that on its own, runs one light effect across your devices and puts your own GIF on your keyboard. All in a single 1.9 MB app.
 
 ## Why Frostwave
 
@@ -75,6 +75,8 @@ Ten skins, from bright Arctic to a neon city at night. Or load your own picture:
 
 Setup finds your motherboard, fan controllers, memory, keyboard and mouse. Switch on what Frostwave should control, done. You can change it any time.
 
+You only see what your PC really has: no pump to control means no pump sliders, and no keyboard with a display means no page for it.
+
 New Lian Li wireless fans? Frostwave finds them and pairs them with one click, without L-Connect.
 
 <p align="center"><img src="bilder/setup-en.webp" width="560" alt="Animation of setup with example devices: search, pick devices, choose options, done"></p>
@@ -84,6 +86,7 @@ New Lian Li wireless fans? Frostwave finds them and pairs them with one click, w
 - **Four profiles:** automatic, quiet, performance and manual, also on keyboard shortcuts.
 - **Cooling curves** you shape by dragging.
 - **Dark when you are away:** lights go off when the PC is locked, when the screen is off or on a schedule.
+- **Report hardware:** Frostwave finds out by itself what it cannot control yet and writes a report that helps to add it. You read the report first and send it yourself.
 - **English and German:** follows Windows, or switch it yourself.
 
 ## Quick start
@@ -116,7 +119,7 @@ New Lian Li wireless fans? Frostwave finds them and pairs them with one click, w
 **Known limits**
 
 - Fans plugged into any other motherboard cannot be controlled. The fan chip is wired differently on every model, and a wrong value could stop a pump.
-- Without a processor temperature, curves and throttle guard do nothing. This applies to every motherboard not listed above.
+- Curves and throttle guard need the processor temperature. Motherboards not listed above do not provide it, so Frostwave hides both there.
 - Devices without a switch are only detected, not controlled.
 - The Azoth display holds one animation at a time, in 16 shades of grey. Longer GIFs are reduced to 36 frames. Transferring a built-in animation is tested; loading your own GIF uses the same path but has not been tried on a real keyboard yet.
 
@@ -124,7 +127,7 @@ New Lian Li wireless fans? Frostwave finds them and pairs them with one click, w
 
 | Measured on the development PC | |
 |---|---|
-| Installer and app in one file | **1.8 MB** |
+| Installer and app in one file | **1.9 MB** |
 | Opening the window | **0.2 to 0.4 s**, Neo-City about 1 s |
 | Memory with the window open | **about 55 MB** |
 | CPU with one wave on all devices during a game | **about 1 %** of total capacity (8 threads) |
@@ -144,6 +147,26 @@ Frostwave writes only to devices it knows. Untested cooling stays off until you 
 <br>
 
 Frostwave recognises it but has no way to control it. If it is an RGB device, install [OpenRGB](https://openrgb.org), start its SDK server and click **Search again** on the System page.
+
+</details>
+
+<details>
+<summary><b>My device is missing completely. What can I do?</b></summary>
+<br>
+
+Open the System page. Under **No control yet**, Frostwave lists by itself what it has found but cannot control. Fans plugged into the motherboard do not report their model, so you can add them by hand. The report contains the motherboard, memory modules, graphics card and the technical details of USB and Bluetooth devices. Serial numbers, user and PC name, files and games are not in it.
+
+You see the whole report as text and can delete any line. The second button copies it and opens the form on GitHub, where you paste it. You need a GitHub account for that, and the report is then public. Frostwave itself sends nothing.
+
+A report is a first step, not a promise: some devices can only be controlled with their own driver, or not at all.
+
+</details>
+
+<details>
+<summary><b>Why are pages from the pictures missing on my PC?</b></summary>
+<br>
+
+Frostwave only shows what it can control on your PC. The pictures come from a PC that has everything. Switch on a device on the System page and the matching page appears. Your settings are kept while a device is missing.
 
 </details>
 
@@ -192,7 +215,7 @@ To update, run the new setup; your settings stay. To remove it, go to Windows Se
 
 ## Contributing
 
-The most useful thing you can do is try Frostwave on hardware marked 🧪 and [**send a device report**](https://github.com/t0m5d1n3r/frostwave/issues/new/choose). Reports that something works count just as much as bugs. See [CONTRIBUTING.md](CONTRIBUTING.md) for code changes.
+The most useful thing you can do is try Frostwave on hardware that is marked 🧪 or still missing, and send a report from **No control yet** on the System page. Without the app, use the form [**on GitHub**](https://github.com/t0m5d1n3r/frostwave/issues/new/choose). Reports that something works count just as much as bugs. See [CONTRIBUTING.md](CONTRIBUTING.md) for code changes.
 
 <details>
 <summary><b>Build from source</b></summary>

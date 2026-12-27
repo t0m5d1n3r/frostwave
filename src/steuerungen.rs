@@ -38,6 +38,19 @@ pub fn bekannt(vid: u16, pid: u16) -> Option<&'static str> {
     LISTE.iter().find(|l| (l.0, l.1) == (vid, pid)).map(|l| l.3)
 }
 
+/// Kann dieses Gerät Lüfter und eine Pumpe regeln?
+pub fn kuehlt(id: &str) -> (bool, bool) {
+    let zahl = |t: Option<&str>| t.and_then(|t| u16::from_str_radix(t, 16).ok());
+    let mut t = id.strip_prefix("hid:").unwrap_or("").split(':');
+    let (vid, pid) = (zahl(t.next()), zahl(t.next()));
+    match LISTE.iter().find(|l| (Some(l.0), Some(l.1)) == (vid, pid)).map(|l| l.2) {
+        Some(Typ::KrakenX) => (false, true),
+        Some(Typ::KrakenZ | Typ::Kraken2023) => (true, true),
+        Some(_) => (true, false),
+        None => (false, false),
+    }
+}
+
 /// Kurzer Name für einen Kanal, auch wenn das Gerät gerade nicht da ist. None bei anderen Kennungen.
 pub fn kurzname(id: &str) -> Option<String> {
     let mut t = id.strip_prefix("hid:")?.split(':');

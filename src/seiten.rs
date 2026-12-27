@@ -1,10 +1,12 @@
 //! Inhalt des Fensters: Navigation, Kopf und die Seiten.
 
 use crate::{
-    anzeige, bild,
+    anzeige,
+    bericht::{self, Hardware},
+    bild,
     effekte::{self, Animation, Farbe, LEDS_JE_LUEFTER},
     film::{self, Film},
-    geraete::{self, Weg},
+    geraete::{self, Umfang, Weg},
     kern::{Filmstand, Kern, Koppelstand, Messung, Status},
     konfig::*,
     luefter::{Herkunft, MAX_UPM, MIN_PUMPE, MIN_UPM},
@@ -25,6 +27,10 @@ pub enum Auftrag {
     KeinSpiel,
     Spielwerte,
     Protokoll,
+    /// Hardware-Bericht schreiben und zum Lesen öffnen
+    Bericht,
+    /// Bericht kopieren und das Formular auf GitHub öffnen
+    BerichtSenden,
     Bild,
     /// GIF oder Bild für das Display der Tastatur wählen
     Film,
@@ -33,7 +39,6 @@ pub enum Auftrag {
     Koppeln,
 }
 
-/// Die letzte Seite gibt es nur mit einer Tastatur, die ein Display hat
 const SEITEN: [(&str, char); 6] = [("Übersicht", '\u{E80F}'), ("Kühlung", '\u{E9CA}'), ("Licht", '\u{E793}'), ("Spiele", '\u{E7FC}'), ("System", '\u{E713}'), ("Tastatur", '\u{E765}')];
 pub const PROFILE: [(Profil, &str); 4] = [(Profil::Automatik, "Automatik"), (Profil::Leise, "Leise"), (Profil::Leistung, "Leistung"), (Profil::Manuell, "Manuell")];
 
@@ -63,6 +68,14 @@ pub struct Ansicht {
     film_quelle: Option<std::path::PathBuf>,
     /// Lüftergruppe, zu der gerade nachgefragt wird: koppeln oder lösen
     pub koppelwahl: Option<(String, bool)>,
+    /// Freiwillige Ergänzung zum Hardware-Bericht
+    pub notiz: String,
+    /// Wird erst auf der Seite System gelesen, neben der Bedienung
+    pub hardware: Arc<OnceLock<Hardware>>,
+    hardware_laeuft: bool,
+    pub bericht: Berichtstand,
+    /// Die Seite System soll zur Karte „Hardware melden“ rollen
+    zum_bericht: bool,
     /// Programmzeichen in den Farben des Skins
     logo: Option<(ID2D1Bitmap, usize)>,
     kacheln: Vec<ID2D1Bitmap>,
@@ -72,6 +85,17 @@ pub struct Ansicht {
     inhalt_hoehe: f32,
     warnung_bild: bool,
     pixel: (u32, u32),
+}
+
+/// Wie weit der Hardware-Bericht ist.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Berichtstand {
+    #[default]
+    Offen,
+    /// Geschrieben und zum Lesen geöffnet
+    Gezeigt,
+    /// In der Zwischenablage, Formular geöffnet
+    Kopiert,
 }
 
 /// Welche Einstellung ein Ziel der Lichtseite betrifft.
@@ -102,7 +126,7 @@ impl Ansicht {
         skins::eigenen_bauen(&k);
         Ansicht {
             k, status: kern.status(), verlauf: kern.verlauf(), kern, geaendert: false, seite: 0, auftrag: None, ziel: 0,
-            farbe: 0, farbton: None, vorschau: None, vorschau_fuer: None, hintergrund: None, standzeit: None, filme: vec![], filmbilder: vec![], film: 0, film_quelle: None, koppelwahl: None, offen_seit: std::time::Instant::now(), logo: None, kacheln: vec![], kachelbilder: Default::default(), kacheln_laufen: false, inhalt_hoehe: 0.0, warnung_bild: false, pixel: (0, 0),
+            farbe: 0, farbton: None, vorschau: None, vorschau_fuer: None, hintergrund: None, standzeit: None, filme: vec![], filmbilder: vec![], film: 0, film_quelle: None, koppelwahl: None, notiz: String::new(), hardware: Default::default(), hardware_laeuft: false, bericht: Default::default(), zum_bericht: false, offen_seit: std::time::Instant::now(), logo: None, kacheln: vec![], kachelbilder: Default::default(), kacheln_laufen: false, inhalt_hoehe: 0.0, warnung_bild: false, pixel: (0, 0),
         }
     }
 
@@ -148,6 +172,13 @@ impl Ansicht {
         self.status.film = Filmstand::Laeuft(0.0);
     }
 
+    /// Bericht und Adresse des Formulars dazu
+    pub fn berichtstext(&self) -> (String, String) {
+        let h = self.hardware.get_or_init(bericht::sammeln);
+        let g = &self.status.geraete;
+        (bericht::text(h, &self.notiz, g, &self.k.geraete, &self.status.hinweise), bericht::adresse(&self.notiz, &bericht::offene(h, g)))
+    }
+
     pub fn koppeln(&mut self) {
         let Some((gruppe, verbinden)) = self.koppelwahl.take() else { return };
         self.kern.koppeln(gruppe, verbinden);
@@ -160,6 +191,23 @@ impl Ansicht {
         (self.hintergrund, self.kacheln, self.vorschau) = (None, vec![], None);
         (self.kachelbilder, self.kacheln_laufen) = (Default::default(), false);
         (self.vorschau_fuer, self.logo) = (None, None);
+    }
+
+    /// Was es hier zu bedienen gibt; nur dafür erscheinen Seiten und Schalter.
+    fn umfang(&self) -> Umfang {
+        let s = &self.status;
+        let mut u = Umfang::von(&s.geraete, &self.k.geraete);
+        // Auf fremden Mainboards zeigt erst ein Messwert, ob sich die Temperatur wirklich lesen lässt
+        u.temperatur &= s.geraete.is_empty() || s.geraete.iter().any(|g| g.id == geraete::PUMPE) || s.cpu.is_some() || self.verlauf.iter().any(|m| m.0 > 0);
+        u
+    }
+    fn sichtbar(seite: usize, u: &Umfang) -> bool {
+        match seite {
+            1 | 3 => u.kuehlung(),
+            2 => u.licht,
+            5 => u.display,
+            _ => true,
+        }
     }
 
     pub fn seite_waehlen(&mut self, ui: &mut Ui, n: usize) {
@@ -229,11 +277,12 @@ impl Ansicht {
 
     fn navigation(&mut self, ui: &mut Ui) {
         let s = ui.skin;
-        let tastatur = self.status.geraete.iter().any(|g| g.id == geraete::AZOTH && g.gewaehlt(&self.k.geraete));
-        if self.seite == 5 && !tastatur && !self.status.geraete.is_empty() {
+        let u = self.umfang();
+        if !Self::sichtbar(self.seite, &u) && !self.status.geraete.is_empty() {
             self.seite_waehlen(ui, 0);
         }
-        let zeile = if tastatur { 42.0 } else { 46.0 };
+        let seiten: Vec<usize> = (0..SEITEN.len()).filter(|&n| Self::sichtbar(n, &u) || n == self.seite).collect();
+        let zeile = if seiten.len() > 5 { 42.0 } else { 46.0 };
         // Hinter den Einträgen etwas beruhigen, damit sie auf jedem Material lesbar bleiben
         if s.hell {
             ui.z.verlauf(r(0.0, 0.0, NAV, 345.0), 0.0, &[Ton(1.0, 1.0, 1.0, 0.45), Ton(1.0, 1.0, 1.0, 0.0)], true);
@@ -246,10 +295,12 @@ impl Ansicht {
         }
         ui.titel("Frostwave", r(60.0, 20.0, NAV - 64.0, 36.0), 21.0, s.text);
         ui.z.verlauf(r(22.0, 58.0, 60.0, 3.0), 1.5, &[s.akzent, s.aktiv], false);
-        ui.aktivflaeche(r(12.0, 80.0 + self.seite as f32 * zeile, NAV - 24.0, zeile - 5.0), s.radius.min(12.0), false);
-        for (i, (name, symbol)) in SEITEN.iter().enumerate().take(if tastatur { 6 } else { 5 }) {
-            let a = r(12.0, 80.0 + i as f32 * zeile, NAV - 24.0, zeile - 5.0);
-            let gewaehlt = i == self.seite;
+        let stelle = seiten.iter().position(|&n| n == self.seite).unwrap_or(0);
+        ui.aktivflaeche(r(12.0, 80.0 + stelle as f32 * zeile, NAV - 24.0, zeile - 5.0), s.radius.min(12.0), false);
+        for (platz, i) in seiten.into_iter().enumerate() {
+            let (name, symbol) = &SEITEN[i];
+            let a = r(12.0, 80.0 + platz as f32 * zeile, NAV - 24.0, zeile - 5.0);
+            let gewaehlt = platz == stelle;
             if ui.knopf_nav(id("nav", i), a, gewaehlt) {
                 self.seite_waehlen(ui, i);
             }
@@ -269,6 +320,10 @@ impl Ansicht {
         }
         let links = if self.k.skin == skins::EIGENER { 40.0 } else { 25.0 };
         ui.titel(sprache::name(SEITEN[self.seite].0), r(NAV + links, 20.0, a.x - NAV - 50.0, 44.0), 26.0, s.text);
+        // Die Profile betreffen nur die Kühlung
+        if !self.umfang().kuehlung() {
+            return;
+        }
         let jetzt = PROFILE.iter().position(|p| p.0 == self.k.profil).unwrap_or(0);
         if let Some(n) = ui.auswahl("profil", r(a.x, a.y, a.b, a.h), &PROFILE.map(|p| sprache::name(p.1)), jetzt) {
             self.k.profil = PROFILE[n].0;
@@ -279,9 +334,8 @@ impl Ansicht {
     // ---- Übersicht ----
 
     fn uebersicht(&mut self, ui: &mut Ui, a: R, h: f32) -> f32 {
-        let s = self.status.clone();
+        let (s, u) = (self.status.clone(), self.umfang());
         let mut y = a.y;
-        let b = (a.b - 3.0 * 16.0) / 4.0;
         let alle: Vec<i32> = s.gruppen.iter().flat_map(|g| g.2.iter().copied()).collect();
         let strich = || "–".to_string();
         let upm = if alle.is_empty() { strich() } else { (alle.iter().sum::<i32>() / alle.len() as i32).to_string() };
@@ -293,13 +347,15 @@ impl Ansicht {
             (None, Profil::Automatik) => (tx("Kein Spiel", "No game").into(), tx("Automatik wartet", "Automatic is waiting").into()),
             (_, p) => (PROFILE.iter().find(|x| x.0 == p).map_or("", |x| sprache::name(x.1)).into(), tx("festes Profil", "fixed profile").into()),
         };
-        let karten = [
-            (tx("Prozessor", "Processor"), s.cpu.map_or(strich(), |t| t.to_string()), "°C", if s.cpu.is_none() { tx("hier nicht messbar", "not measurable here").into() } else if self.k.drosselschutz { tf!("Drosselschutz ab {} °C", "Throttle guard at {} °C", self.k.drosselschutz_temperatur) } else { tx("Drosselschutz aus", "Throttle guard off").into() }),
-            (tx("Lüfter", "Fans"), upm, tx("U/min", "rpm"), if alle.is_empty() { tx("nichts gewählt", "none selected").into() } else { tf!("Soll {} · {} Lüfter", "Target {} · {} fans", s.luefter_soll, alle.len()) }),
-            (tx("Wasserpumpe", "Water pump"), s.pumpe_upm.map_or(strich(), |u| u.to_string()), tx("U/min", "rpm"), if s.pumpe_upm.is_some() { tf!("Leistung {} %", "Power {} %", s.pumpe_soll) } else { tx("nicht gesteuert", "not controlled").into() }),
-            (tx("Betrieb", "Mode"), modus.0, "", modus.1),
+        let mut karten = vec![
+            (u.temperatur, tx("Prozessor", "Processor"), s.cpu.map_or(strich(), |t| t.to_string()), "°C", if s.cpu.is_none() { tx("gerade nicht messbar", "not available right now").into() } else if !u.kuehlung() { String::new() } else if self.k.drosselschutz { tf!("Drosselschutz ab {} °C", "Throttle guard at {} °C", self.k.drosselschutz_temperatur) } else { tx("Drosselschutz aus", "Throttle guard off").into() }),
+            (u.luefter, tx("Lüfter", "Fans"), upm, tx("U/min", "rpm"), if alle.is_empty() { tx("nichts gewählt", "none selected").into() } else { tf!("Soll {} · {} Lüfter", "Target {} · {} fans", s.luefter_soll, alle.len()) }),
+            (u.pumpe, tx("Wasserpumpe", "Water pump"), s.pumpe_upm.map_or(strich(), |u| u.to_string()), tx("U/min", "rpm"), if s.pumpe_upm.is_some() { tf!("Leistung {} %", "Power {} %", s.pumpe_soll) } else { tx("nicht gesteuert", "not controlled").into() }),
+            (u.kuehlung(), tx("Betrieb", "Mode"), modus.0, "", modus.1),
         ];
-        for (i, (name, wert, einheit, klein)) in karten.iter().enumerate() {
+        karten.retain(|k| k.0);
+        let b = (a.b + 16.0) / karten.len().max(1) as f32 - 16.0;
+        for (i, (_, name, wert, einheit, klein)) in karten.iter().enumerate() {
             let c = r(a.x + i as f32 * (b + 16.0), y, b, 122.0);
             ui.karte(c);
             let innen = r(c.x + 18.0, c.y, c.b - 32.0, c.h);
@@ -312,7 +368,9 @@ impl Ansicht {
             }
             ui.leise(klein, r(innen.x, c.y + 90.0, innen.b, 20.0), 12.5, Lage::Links);
         }
-        y += 138.0;
+        if !karten.is_empty() {
+            y += 138.0;
+        }
         for (wer, text) in &s.hinweise {
             ui.karte(r(a.x, y, a.b, 44.0));
             ui.symbol('\u{E7BA}', r(a.x + 14.0, y, 30.0, 44.0), 16.0, ui.skin.akzent);
@@ -320,22 +378,48 @@ impl Ansicht {
             y += 56.0;
         }
 
-        let hoehe = (h + ui.scroll - y - 26.0 - 82.0 - 16.0).clamp(190.0, 520.0);
-        let halb = (a.b - 16.0) / 2.0;
-        let c = ui.kasten(tx("Temperatur, letzte Stunde (°C)", "Temperature, last hour (°C)"), r(a.x, y, halb, hoehe));
-        let temperatur: Vec<i32> = self.verlauf.iter().map(|m| m.0).collect();
-        self.diagramm(ui, c, &[("CPU", &temperatur, ui.skin.akzent)], 30, 90, 20);
-        let c = ui.kasten(tx("Drehzahl, letzte Stunde (U/min)", "Speed, last hour (rpm)"), r(a.x + halb + 16.0, y, halb, hoehe));
-        let luefter: Vec<i32> = self.verlauf.iter().map(|m| m.1).collect();
-        let pumpe: Vec<i32> = self.verlauf.iter().map(|m| m.2).collect();
-        let oben = (luefter.iter().chain(&pumpe).max().copied().unwrap_or(0) / 1000 + 1) * 1000;
-        self.diagramm(ui, c, &[(tx("Pumpe", "Pump"), &pumpe, ui.skin.leise), (tx("Lüfter", "Fans"), &luefter, ui.skin.akzent)], 0, oben.max(2000), oben.max(2000) / 4);
-        y += hoehe + 16.0;
+        if !u.kuehlung() {
+            let c = ui.kasten(if u.licht { tx("Lüfter oder Pumpe fehlen?", "Fans or pump missing?") } else { tx("Hier gibt es noch nichts zu steuern", "Nothing to control here yet") }, r(a.x, y, a.b, 146.0));
+            ui.absatz(tx("Frostwave zeigt nur, was es auf diesem PC steuern kann. Fehlt etwas, melde deine Hardware, damit sie eingebaut werden kann. Ist ein Gerät in der Liste nur ausgeschaltet, schalte es auf der Seite System ein.", "Frostwave only shows what it can control on this PC. If something is missing, report your hardware so that support can be added. If a device in the list is just switched off, turn it on on the System page."), r(c.x, c.y, c.b, 40.0), 13.0);
+            if ui.knopf(id("zum-bericht", 0), r(c.x, c.y + 50.0, 210.0, 34.0), tx("Hardware melden …", "Report hardware …"), true) {
+                self.seite_waehlen(ui, 4);
+                self.zum_bericht = true;
+            }
+            y += 162.0;
+        }
 
+        let hoehe = (h + ui.scroll - y - 26.0 - 82.0 - 16.0).clamp(190.0, 520.0);
+        let breit = if u.temperatur && u.kuehlung() { (a.b - 16.0) / 2.0 } else { a.b };
+        if u.temperatur {
+            let c = ui.kasten(tx("Temperatur, letzte Stunde (°C)", "Temperature, last hour (°C)"), r(a.x, y, breit, hoehe));
+            let temperatur: Vec<i32> = self.verlauf.iter().map(|m| m.0).collect();
+            self.diagramm(ui, c, &[("CPU", &temperatur, ui.skin.akzent)], 30, 90, 20);
+        }
+        if u.kuehlung() {
+            let c = ui.kasten(tx("Drehzahl, letzte Stunde (U/min)", "Speed, last hour (rpm)"), r(a.x + a.b - breit, y, breit, hoehe));
+            let luefter: Vec<i32> = self.verlauf.iter().map(|m| m.1).collect();
+            let pumpe: Vec<i32> = self.verlauf.iter().map(|m| m.2).collect();
+            let oben = (luefter.iter().chain(&pumpe).max().copied().unwrap_or(0) / 1000 + 1) * 1000;
+            let mut reihen = vec![];
+            if u.pumpe {
+                reihen.push((tx("Pumpe", "Pump"), &pumpe, ui.skin.leise));
+            }
+            if u.luefter {
+                reihen.push((tx("Lüfter", "Fans"), &luefter, ui.skin.akzent));
+            }
+            self.diagramm(ui, c, &reihen, 0, oben.max(2000), oben.max(2000) / 4);
+        }
+        if u.temperatur || u.kuehlung() {
+            y += hoehe + 16.0;
+        }
+
+        if !u.licht {
+            return y - 16.0;
+        }
         ui.karte(r(a.x, y, a.b, 66.0));
         self.geaendert |= ui.schalter(id("licht-an", 0), r(a.x + 20.0, y + 15.0, 190.0, 36.0), tx("Beleuchtung", "Lighting"), &mut self.k.licht_an);
         if self.k.tastenkuerzel {
-            ui.leise(tx("Strg + Alt + F5 bis F8 wechselt das Profil, F9 schaltet das Licht", "Ctrl + Alt + F5 to F8 switches the profile, F9 toggles the lights"), r(a.x + 220.0, y, a.b - 240.0, 66.0), 12.5, Lage::Rechts);
+            ui.leise(if u.kuehlung() { tx("Strg + Alt + F5 bis F8 wechselt das Profil, F9 schaltet das Licht", "Ctrl + Alt + F5 to F8 switches the profile, F9 toggles the lights") } else { tx("Strg + Alt + F9 schaltet das Licht", "Ctrl + Alt + F9 toggles the lights") }, r(a.x + 220.0, y, a.b - 240.0, 66.0), 12.5, Lage::Rechts);
         }
         y + 66.0
     }
@@ -366,9 +450,11 @@ impl Ansicht {
         }
     }
 
-    /// Alle bekannten Gruppen in fester Reihenfolge, auch gerade getrennte. Daraus ergibt sich ihre Nummer.
+    /// Alle bekannten Gruppen in fester Reihenfolge, auch gerade getrennte. Daraus ergibt sich ihre Nummer. Gemerkte
+    /// Gruppen zählen nur, solange ihr Controller da ist.
     fn gruppennamen(&self) -> Vec<String> {
-        let mut namen: Vec<String> = self.status.gruppen.iter().map(|g| g.0.clone()).chain(self.k.gruppen.keys().cloned()).collect();
+        let da = |n: &String| self.status.geraete.is_empty() || self.status.geraete.iter().any(|g| g.gewaehlt(&self.k.geraete) && if steuerungen::kurzname(n).is_some() { n.starts_with(&format!("{}:", g.id)) } else { g.id == geraete::LIANLI });
+        let mut namen: Vec<String> = self.status.gruppen.iter().map(|g| g.0.clone()).chain(self.k.gruppen.keys().filter(|n| da(n)).cloned()).collect();
         namen.sort();
         namen.dedup();
         namen
@@ -377,10 +463,11 @@ impl Ansicht {
     // ---- Kühlung ----
 
     fn kuehlung(&mut self, ui: &mut Ui, a: R) -> f32 {
-        let s = self.status.clone();
+        let (s, u) = (self.status.clone(), self.umfang());
         let halb = (a.b - 16.0) / 2.0;
         let namen = self.gruppennamen();
-        let h1 = (60.0 + 44.0 * (namen.len() as f32 + 1.0)).max(192.0);
+        let paar = u.luefter as u8 as f32 + u.pumpe as u8 as f32;
+        let h1 = (60.0 + 44.0 * (namen.len() as f32 + u.pumpe as u8 as f32)).max(104.0 + 44.0 * paar);
         let mut y = a.y;
 
         let c = ui.kasten(tx("Feste Werte im normalen Betrieb", "Fixed values in normal use"), r(a.x, y, halb, h1));
@@ -396,18 +483,42 @@ impl Ansicht {
             ui.leise(&ist, r(c.x + 288.0, zy, c.b - 288.0, 34.0), 12.5, Lage::Rechts);
         }
         let zy = c.y + namen.len() as f32 * 44.0;
-        ui.text(tx("Pumpe in %", "Pump in %"), r(c.x, zy, 130.0, 34.0), 14.0, Lage::Links);
-        self.geaendert |= ui.zahl("pumpe", 0, c.x + 132.0, zy, &mut self.k.pumpe_prozent, MIN_PUMPE, 100, 5);
-        ui.leise(&s.pumpe_upm.map_or(tx("getrennt", "offline").into(), |u| tf!("{u} U/min", "{u} rpm")), r(c.x + 288.0, zy, c.b - 288.0, 34.0), 12.5, Lage::Rechts);
+        if u.pumpe {
+            ui.text(tx("Pumpe in %", "Pump in %"), r(c.x, zy, 130.0, 34.0), 14.0, Lage::Links);
+            self.geaendert |= ui.zahl("pumpe", 0, c.x + 132.0, zy, &mut self.k.pumpe_prozent, MIN_PUMPE, 100, 5);
+            ui.leise(&s.pumpe_upm.map_or(tx("getrennt", "offline").into(), |u| tf!("{u} U/min", "{u} rpm")), r(c.x + 288.0, zy, c.b - 288.0, 34.0), 12.5, Lage::Rechts);
+        } else if namen.is_empty() {
+            ui.leise(tx("Noch keine Lüfter verbunden", "No fans connected yet"), r(c.x, zy, c.b, 34.0), 13.0, Lage::Links);
+        }
 
         let c = ui.kasten(tx("Werte, solange ein Spiel läuft", "Values while a game is running"), r(a.x + halb + 16.0, y, halb, h1));
-        ui.text(tx("Lüfter in U/min", "Fans in rpm"), r(c.x, c.y, 130.0, 34.0), 14.0, Lage::Links);
-        self.geaendert |= ui.zahl("spiel-upm", 0, c.x + 132.0, c.y, &mut self.k.spiel_luefter_upm, MIN_UPM, MAX_UPM, 50);
-        ui.text(tx("Pumpe in %", "Pump in %"), r(c.x, c.y + 44.0, 130.0, 34.0), 14.0, Lage::Links);
-        self.geaendert |= ui.zahl("spiel-pumpe", 0, c.x + 132.0, c.y + 44.0, &mut self.k.spiel_pumpe_prozent, MIN_PUMPE, 100, 5);
-        ui.leise(tx("Gilt im Profil Automatik. Eigene Werte je Spiel: Seite Spiele.", "Used by the Automatic profile. For values per game, see Games."), r(c.x, c.y + 90.0, c.b, 30.0), 12.5, Lage::Links);
+        if u.luefter {
+            ui.text(tx("Lüfter in U/min", "Fans in rpm"), r(c.x, c.y, 130.0, 34.0), 14.0, Lage::Links);
+            self.geaendert |= ui.zahl("spiel-upm", 0, c.x + 132.0, c.y, &mut self.k.spiel_luefter_upm, MIN_UPM, MAX_UPM, 50);
+        }
+        if u.pumpe {
+            let zy = c.y + 44.0 * (paar - 1.0);
+            ui.text(tx("Pumpe in %", "Pump in %"), r(c.x, zy, 130.0, 34.0), 14.0, Lage::Links);
+            self.geaendert |= ui.zahl("spiel-pumpe", 0, c.x + 132.0, zy, &mut self.k.spiel_pumpe_prozent, MIN_PUMPE, 100, 5);
+        }
+        ui.leise(tx("Gilt im Profil Automatik. Eigene Werte je Spiel: Seite Spiele.", "Used by the Automatic profile. For values per game, see Games."), r(c.x, c.y + 44.0 * paar + 2.0, c.b, 30.0), 12.5, Lage::Links);
         y += h1 + 16.0;
 
+        // Drosselschutz und Kurven richten sich nach der Temperatur; ohne sie bliebe jeder Schalter wirkungslos
+        if u.temperatur {
+            y = self.nach_temperatur(ui, r(a.x, y, a.b, 0.0), &u);
+        }
+        if !u.pumpe {
+            return y - 16.0;
+        }
+        ui.karte(r(a.x, y, a.b, 66.0));
+        self.geaendert |= ui.schalter(id("schutz", 0), r(a.x + 20.0, y + 15.0, a.b - 40.0, 36.0), tx("Pumpenschutz: volle Kühlung und Hinweis, wenn sich die Wasserpumpe nicht dreht", "Pump protection: full cooling and a warning if the water pump stops turning"), &mut self.k.schutz_aktiv);
+        y + 66.0
+    }
+
+    /// Drosselschutz und Kühlkurven. Ergebnis: Oberkante der nächsten Karte
+    fn nach_temperatur(&mut self, ui: &mut Ui, a: R, u: &Umfang) -> f32 {
+        let mut y = a.y;
         ui.karte(r(a.x, y, a.b, 98.0));
         self.geaendert |= ui.schalter(id("drossel", 0), r(a.x + 20.0, y + 14.0, 360.0, 36.0), tx("Drosselschutz: alles auf Maximum", "Throttle guard: everything to maximum"), &mut self.k.drosselschutz);
         let (x1, x2) = (a.x + a.b - 454.0, a.x + a.b - 170.0);
@@ -423,14 +534,14 @@ impl Ansicht {
         self.geaendert |= ui.schalter(id("kurve", 0), r(a.x + 20.0, y + 12.0, 420.0, 30.0), tx("Bei Wärme automatisch stärker kühlen", "Cool harder when it gets warm"), &mut self.k.kurve_aktiv);
         ui.leise(tx("Hebt die Werte an, senkt sie nie. Punkte ziehen.", "Raises the values, never lowers them. Drag the points."), r(a.x + 440.0, y + 12.0, a.b - 460.0, 30.0), 12.5, Lage::Rechts);
         let t = self.status.cpu;
-        let kb = (a.b - 56.0) / 2.0;
-        self.geaendert |= kurve(ui, "kurve-l", r(a.x + 20.0, y + 54.0, kb, H - 68.0), tx("Lüfter (U/min)", "Fans (rpm)"), &mut self.k.kurve_luefter, (MIN_UPM, 2200), 50, 500, t);
-        self.geaendert |= kurve(ui, "kurve-p", r(a.x + 36.0 + kb, y + 54.0, kb, H - 68.0), tx("Pumpe (%)", "Pump (%)"), &mut self.k.kurve_pumpe, (MIN_PUMPE, 100), 5, 20, t);
-        y += H + 16.0;
-
-        ui.karte(r(a.x, y, a.b, 66.0));
-        self.geaendert |= ui.schalter(id("schutz", 0), r(a.x + 20.0, y + 15.0, a.b - 40.0, 36.0), tx("Pumpenschutz: volle Kühlung und Hinweis, wenn sich die Wasserpumpe nicht dreht", "Pump protection: full cooling and a warning if the water pump stops turning"), &mut self.k.schutz_aktiv);
-        y + 66.0
+        let kb = if u.luefter && u.pumpe { (a.b - 56.0) / 2.0 } else { a.b - 40.0 };
+        if u.luefter {
+            self.geaendert |= kurve(ui, "kurve-l", r(a.x + 20.0, y + 54.0, kb, H - 68.0), tx("Lüfter (U/min)", "Fans (rpm)"), &mut self.k.kurve_luefter, (MIN_UPM, 2200), 50, 500, t);
+        }
+        if u.pumpe {
+            self.geaendert |= kurve(ui, "kurve-p", r(a.x + a.b - 20.0 - kb, y + 54.0, kb, H - 68.0), tx("Pumpe (%)", "Pump (%)"), &mut self.k.kurve_pumpe, (MIN_PUMPE, 100), 5, 20, t);
+        }
+        y + H + 16.0
     }
 
     // ---- Licht ----
@@ -438,7 +549,7 @@ impl Ansicht {
     fn ziele(&self) -> Vec<Ziel> {
         let z = |wo, name: &str, eigene, luefter, leds| Ziel { wo, name: name.into(), eigene, luefter, leds };
         if self.k.synchron {
-            return vec![z(Wo::Gemeinsam, tx("Alle Geräte", "All devices"), None, true, 0)];
+            return vec![z(Wo::Gemeinsam, tx("Alle Geräte", "All devices"), None, self.umfang().luefterlicht, 16)];
         }
         // Nur anbieten, was da und gewählt ist
         let an = |id: &str| self.status.geraete.iter().any(|g| g.id == id && g.gewaehlt(&self.k.geraete));
@@ -515,7 +626,7 @@ impl Ansicht {
         if ui.schalter(id("synchron", 0), r(a.x + 180.0, y + 13.0, 230.0, 36.0), tx("Alle Geräte synchron", "Sync all devices"), &mut self.k.synchron) {
             (self.geaendert, self.ziel) = (true, 0);
         }
-        if self.k.synchron {
+        if self.k.synchron && self.umfang().luefterlicht {
             ui.leise(tx("Feinabgleich zu den Lüftern (ms)", "Fine-tune against the fans (ms)"), r(a.x + 420.0, y + 13.0, a.b - 420.0 - 186.0, 36.0), 12.5, Lage::Rechts);
             self.geaendert |= ui.zahl("versatz", 0, a.x + a.b - 170.0, y + 14.0, &mut self.k.versatz_ms, -5000, 5000, 50);
         }
@@ -723,7 +834,7 @@ impl Ansicht {
     // ---- Spiele ----
 
     fn spiele(&mut self, ui: &mut Ui, a: R) -> f32 {
-        let mut y = a.y;
+        let (mut y, u) = (a.y, self.umfang());
         let c = r(a.x, y, a.b, 66.0);
         ui.karte(c);
         let text = self.status.spiel.as_ref().map_or(tx("Kein Spiel erkannt. Steam-Spiele und von Windows erkannte Spiele findet das Programm von selbst.", "No game detected. Steam games and games known to Windows are found automatically.").into(), |s| tf!("Gerade läuft: {s}", "Now running: {s}"));
@@ -738,10 +849,16 @@ impl Ansicht {
             let zy = c.y + i as f32 * 42.0;
             let mut w = self.k.spielwerte[n];
             ui.text(n, r(c.x, zy, c.b - 480.0, 34.0), 14.0, Lage::Links);
-            ui.leise(tx("U/min", "rpm"), r(c.x + c.b - 470.0, zy, 50.0, 34.0), 12.5, Lage::Rechts);
-            let mut neu = ui.zahl("sw-upm", i, c.x + c.b - 412.0, zy, &mut w.upm, MIN_UPM, MAX_UPM, 50);
-            ui.leise(tx("Pumpe %", "Pump %"), r(c.x + c.b - 254.0, zy, 56.0, 34.0), 12.5, Lage::Rechts);
-            neu |= ui.zahl("sw-pumpe", i, c.x + c.b - 190.0, zy, &mut w.pumpe, MIN_PUMPE, 100, 5);
+            let mut neu = false;
+            if u.luefter {
+                let x = c.x + c.b - if u.pumpe { 412.0 } else { 190.0 };
+                ui.leise(tx("U/min", "rpm"), r(x - 58.0, zy, 50.0, 34.0), 12.5, Lage::Rechts);
+                neu |= ui.zahl("sw-upm", i, x, zy, &mut w.upm, MIN_UPM, MAX_UPM, 50);
+            }
+            if u.pumpe {
+                ui.leise(tx("Pumpe %", "Pump %"), r(c.x + c.b - 254.0, zy, 56.0, 34.0), 12.5, Lage::Rechts);
+                neu |= ui.zahl("sw-pumpe", i, c.x + c.b - 190.0, zy, &mut w.pumpe, MIN_PUMPE, 100, 5);
+            }
             if neu {
                 self.k.spielwerte.insert(n.clone(), w);
                 self.geaendert = true;
@@ -1002,7 +1119,7 @@ impl Ansicht {
                 });
             }
         }
-        let mut y = a.y;
+        let (mut y, u) = (a.y, self.umfang());
         const SPALTEN: usize = 6;
         let b = (a.b - 40.0 + 12.0) / SPALTEN as f32;
         let kh = (b - 12.0) * KH as f32 / KB as f32;
@@ -1070,8 +1187,41 @@ impl Ansicht {
         if self.status.geraete.iter().any(|g| g.id == geraete::LIANLI && g.gewaehlt(&self.k.geraete)) {
             y = self.funkluefter(ui, r(a.x, y, a.b, 0.0)) + 16.0;
         }
+        if std::mem::take(&mut self.zum_bericht) {
+            (ui.scroll, ui.nochmal) = (y - a.y - 8.0, true);
+        }
+        y = self.melden(ui, r(a.x, y, a.b, 0.0)) + 16.0;
+        if u.licht {
+            y = self.licht_aus(ui, r(a.x, y, a.b, 0.0)) + 16.0;
+        }
 
-        let c = ui.kasten(tx("Licht automatisch ausschalten", "Turn lights off automatically"), r(a.x, y, a.b, 182.0));
+        let c = ui.kasten(tx("Programm", "App"), r(a.x, y, a.b, 188.0));
+        let tasten = match (u.kuehlung(), u.licht) {
+            (true, true) => tx("Tastenkürzel: Strg + Alt + F5 bis F8 für die Profile, F9 für das Licht", "Shortcuts: Ctrl + Alt + F5 to F8 for the profiles, F9 for the lights"),
+            (true, false) => tx("Tastenkürzel: Strg + Alt + F5 bis F8 für die Profile", "Shortcuts: Ctrl + Alt + F5 to F8 for the profiles"),
+            _ => tx("Tastenkürzel: Strg + Alt + F9 für das Licht", "Shortcut: Ctrl + Alt + F9 for the lights"),
+        };
+        if u.kuehlung() || u.licht {
+            self.geaendert |= ui.schalter(id("kuerzel", 0), r(c.x, c.y, c.b, 34.0), tasten, &mut self.k.tastenkuerzel);
+        } else {
+            ui.leise(tx("Frostwave läuft, steuert hier aber nichts.", "Frostwave is running but controls nothing here."), r(c.x, c.y, c.b, 34.0), 13.0, Lage::Links);
+        }
+        ui.text(tx("Sprache", "Language"), r(c.x, c.y + 46.0, 90.0, 34.0), 14.0, Lage::Links);
+        const SPRACHEN: [Sprache; 3] = [Sprache::Automatisch, Sprache::Deutsch, Sprache::Englisch];
+        if let Some(n) = ui.auswahl("sprache", r(c.x + 96.0, c.y + 46.0, 402.0, 34.0), &[tx("Wie Windows", "Same as Windows"), "Deutsch", "English"], SPRACHEN.iter().position(|s| *s == self.k.sprache).unwrap_or(0)) {
+            (self.k.sprache, self.geaendert, ui.nochmal) = (SPRACHEN[n], true, true);
+            sprache::setzen(self.k.sprache);
+        }
+        if ui.knopf(id("protokoll", 0), r(c.x, c.y + 92.0, 170.0, 34.0), tx("Protokoll öffnen", "Open log"), false) {
+            self.auftrag = Some(Auftrag::Protokoll);
+        }
+        ui.leise(&format!("Version {}", env!("CARGO_PKG_VERSION")), r(c.x + 190.0, c.y + 92.0, c.b - 190.0, 34.0), 12.5, Lage::Rechts);
+        y + 188.0
+    }
+
+    /// Wann das Licht von selbst ausgeht. Ergebnis: Unterkante
+    fn licht_aus(&mut self, ui: &mut Ui, a: R) -> f32 {
+        let c = ui.kasten(tx("Licht automatisch ausschalten", "Turn lights off automatically"), r(a.x, a.y, a.b, 182.0));
         self.geaendert |= ui.schalter(id("sperre", 0), r(c.x, c.y, c.b, 34.0), tx("Wenn der PC gesperrt ist", "When the PC is locked"), &mut self.k.dunkel_bei_sperre);
         self.geaendert |= ui.schalter(id("bildschirm", 0), r(c.x, c.y + 42.0, c.b, 34.0), tx("Wenn der Bildschirm aus ist", "When the screen is off"), &mut self.k.dunkel_bei_bildschirm_aus);
         self.geaendert |= ui.schalter(id("zeitplan", 0), r(c.x, c.y + 84.0, 220.0, 34.0), tx("Täglich in dieser Zeit", "Every day during"), &mut self.k.zeitplan_aktiv);
@@ -1086,21 +1236,7 @@ impl Ansicht {
                 }
             }
         }
-        y += 198.0;
-
-        let c = ui.kasten(tx("Programm", "App"), r(a.x, y, a.b, 188.0));
-        self.geaendert |= ui.schalter(id("kuerzel", 0), r(c.x, c.y, c.b, 34.0), tx("Tastenkürzel: Strg + Alt + F5 bis F8 für die Profile, F9 für das Licht", "Shortcuts: Ctrl + Alt + F5 to F8 for the profiles, F9 for the lights"), &mut self.k.tastenkuerzel);
-        ui.text(tx("Sprache", "Language"), r(c.x, c.y + 46.0, 90.0, 34.0), 14.0, Lage::Links);
-        const SPRACHEN: [Sprache; 3] = [Sprache::Automatisch, Sprache::Deutsch, Sprache::Englisch];
-        if let Some(n) = ui.auswahl("sprache", r(c.x + 96.0, c.y + 46.0, 402.0, 34.0), &[tx("Wie Windows", "Same as Windows"), "Deutsch", "English"], SPRACHEN.iter().position(|s| *s == self.k.sprache).unwrap_or(0)) {
-            (self.k.sprache, self.geaendert, ui.nochmal) = (SPRACHEN[n], true, true);
-            sprache::setzen(self.k.sprache);
-        }
-        if ui.knopf(id("protokoll", 0), r(c.x, c.y + 92.0, 170.0, 34.0), tx("Protokoll öffnen", "Open log"), false) {
-            self.auftrag = Some(Auftrag::Protokoll);
-        }
-        ui.leise(&format!("Version {}", env!("CARGO_PKG_VERSION")), r(c.x + 190.0, c.y + 92.0, c.b - 190.0, 34.0), 12.5, Lage::Rechts);
-        y + 188.0
+        a.y + 182.0
     }
 
     /// Gekoppelte und neue Funklüfter. Ergebnis: Unterkante
@@ -1148,6 +1284,71 @@ impl Ansicht {
         a.y + hoch
     }
 
+    /// Zeigt von selbst, was sich noch nicht steuern lässt, und meldet es auf Wunsch. Ergebnis: Unterkante
+    fn melden(&mut self, ui: &mut Ui, a: R) -> f32 {
+        const Z: f32 = 32.0;
+        const HOECHSTENS: usize = 8;
+        if !self.hardware_laeuft && self.hardware.get().is_none() {
+            self.hardware_laeuft = true;
+            let (ziel, fertig) = (self.hardware.clone(), ui.z.neu_melder());
+            std::thread::spawn(move || {
+                ziel.get_or_init(bericht::sammeln);
+                fertig();
+            });
+        }
+        // Solange die Gerätesuche läuft, sähe alles nach „nicht steuerbar“ aus
+        let offen = self.hardware.get().filter(|_| !self.status.geraete.is_empty()).map(|h| bericht::offene(h, &self.status.geraete));
+        let n = offen.as_ref().map_or(0, Vec::len);
+        let zeilen = if n > HOECHSTENS { HOECHSTENS + 1 } else { n.max(1) };
+        let hoch = 206.0 + zeilen as f32 * Z;
+        let c = ui.kasten(tx("Noch nicht steuerbar", "No control yet"), r(a.x, a.y, a.b, hoch));
+        ui.absatz(tx("Frostwave liest deine Hardware selbst aus. Diese Geräte hat es gefunden, kann sie aber noch nicht steuern. Mit einem Bericht hilfst du, sie einzubauen. Du siehst ihn vorher und schickst ihn selbst ab; das Programm sendet nichts.", "Frostwave reads your hardware on its own. It has found these devices but cannot control them yet. A report helps to add them. You see it first and send it yourself; the app sends nothing."), r(c.x, c.y, c.b, 40.0), 13.0);
+        let y = c.y + 48.0;
+        let zeile = |i: usize| r(c.x, y + i as f32 * Z, c.b, Z);
+        match &offen {
+            None => ui.leise(tx("Hardware wird gelesen …", "Reading hardware …"), zeile(0), 13.5, Lage::Links),
+            Some(v) if v.is_empty() => ui.leise(tx("Alles Gefundene lässt sich steuern.", "Everything found can be controlled."), zeile(0), 13.5, Lage::Links),
+            Some(v) => {
+                for (i, o) in v.iter().take(HOECHSTENS).enumerate() {
+                    let f = zeile(i);
+                    let symbol = if o.grafik { '\u{E7F4}' } else { geraete::symbol(o.art) };
+                    ui.symbol(symbol, r(f.x, f.y, 26.0, f.h), 15.0, ui.skin.akzent);
+                    ui.text(&o.name, r(f.x + 36.0, f.y, f.b - 240.0, f.h), 14.0, Lage::Links);
+                    let art = if o.grafik { tx("Grafikkarte", "Graphics card") } else if o.art == geraete::Art::Luefter { tx("Steuerung", "Controller") } else { geraete::art_name(o.art) };
+                    ui.leise(&if o.kennung.is_empty() { art.to_string() } else { format!("{art} · {}", o.kennung) }, r(f.x + f.b - 200.0, f.y, 200.0, f.h), 12.5, Lage::Rechts);
+                }
+                if n > HOECHSTENS {
+                    ui.leise(&tf!("und {} weitere, alle im Bericht", "and {} more, all in the report", n - HOECHSTENS), r(c.x + 36.0, zeile(HOECHSTENS).y, c.b - 36.0, Z), 13.0, Lage::Links);
+                }
+            }
+        }
+        let y = y + zeilen as f32 * Z + 8.0;
+        ui.text(tx("Fehlt etwas in der Liste?", "Is something missing?"), r(c.x, y, 190.0, 34.0), 14.0, Lage::Links);
+        let feld = r(c.x + 196.0, y, c.b - 196.0, 34.0);
+        if let Some(t) = ui.textfeld(id("notiz", 0), feld, &self.notiz, |c| !c.is_control(), 80) {
+            // Eine andere Ergänzung braucht einen neuen Bericht
+            (self.notiz, self.bericht) = (t.trim().into(), Berichtstand::Offen);
+        }
+        if self.notiz.is_empty() && !ui.tippt() {
+            ui.leise(tx("freiwillig, etwa Lüfter direkt am Mainboard: Die melden ihr Modell nicht", "optional, for example fans on motherboard headers: they do not report their model"), feld, 13.0, Lage::Mitte);
+        }
+        let y = y + 46.0;
+        let gezeigt = self.bericht != Berichtstand::Offen;
+        if ui.knopf(id("bericht", 0), r(c.x, y, 180.0, 34.0), tx("1. Bericht ansehen", "1. View report"), !gezeigt) {
+            self.auftrag = Some(Auftrag::Bericht);
+        }
+        if gezeigt && ui.knopf(id("bericht", 1), r(c.x + 190.0, y, 270.0, 34.0), tx("2. Kopieren und GitHub öffnen", "2. Copy and open GitHub"), self.bericht == Berichtstand::Gezeigt) {
+            self.auftrag = Some(Auftrag::BerichtSenden);
+        }
+        let (links, text) = match self.bericht {
+            Berichtstand::Offen => (190.0, tx("Öffnet den ganzen Bericht als Text. Gesendet wird dabei nichts.", "Opens the whole report as text. Nothing is sent.")),
+            Berichtstand::Gezeigt => (470.0, tx("Änderungen im Editor vorher speichern.", "Save your changes in the editor first.")),
+            Berichtstand::Kopiert => (470.0, tx("Im Formular unter „Hardware-Bericht“ Strg + V drücken.", "In the form, press Ctrl + V under “Hardware report”.")),
+        };
+        ui.leise(text, r(c.x + links, y, c.b - links, 34.0), 12.5, Lage::Rechts);
+        a.y + hoch
+    }
+
     /// Alles, was erkannt wurde, mit Schaltern für das, was Frostwave bedienen kann.
     fn geraeteliste(&mut self, ui: &mut Ui, a: R) -> f32 {
         let liste = std::mem::take(&mut self.status.geraete);
@@ -1161,6 +1362,7 @@ impl Ansicht {
         let y = c.y + liste.len() as f32 * 38.0 + 8.0;
         if ui.knopf(id("suchen", 0), r(c.x, y, 170.0, 34.0), tx("Neu suchen", "Search again"), false) {
             self.kern.neu_suchen();
+            (self.hardware, self.hardware_laeuft) = (Default::default(), false);
         }
         ui.leise(tx("Für weitere RGB-Geräte OpenRGB starten und dort den SDK-Server einschalten.", "For more RGB devices, start OpenRGB and switch on its SDK server."), r(c.x + 190.0, y, c.b - 190.0, 34.0), 12.5, Lage::Rechts);
         self.status.geraete = liste;

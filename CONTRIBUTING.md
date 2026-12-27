@@ -4,7 +4,7 @@ Thanks for helping. English and German are both fine.
 
 ## Report a device
 
-This helps most. Choose **Device report** under [New issue](https://github.com/t0m5d1n3r/frostwave/issues/new/choose) and say what works and what does not.
+This helps most. In the app, open the System page and use **No control yet**: it reads the technical details by itself, shows them to you and opens the form. Without the app, choose **Device report** under [New issue](https://github.com/t0m5d1n3r/frostwave/issues/new/choose) and say what works and what does not.
 
 ## Change the code
 

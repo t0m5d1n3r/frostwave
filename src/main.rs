@@ -3,6 +3,7 @@
 #![allow(dropping_copy_types)] // drop() steht hier für: Das Ergebnis ist bewusst egal
 
 mod anzeige;
+mod bericht;
 mod bild;
 mod cyber;
 mod drossel;
@@ -113,6 +114,12 @@ fn main() {
         let text: Vec<String> = geraete::alle().iter().map(|g| format!("{:?} | {} | {} | {:?} | {}", g.art, g.id, g.name, g.weg, g.vorgabe())).collect();
         return drop(std::fs::write(datei, format!("{:.0} ms\r\n{}", zeit.elapsed().as_secs_f64() * 1e3, text.join("\r\n"))));
     }
+    if let Some(datei) = nach("--bericht") {
+        // Derselbe Bericht wie in der Oberfläche, ohne sie zu öffnen
+        let (h, g, notiz) = (bericht::sammeln(), geraete::alle(), nach("--notiz").unwrap_or_default());
+        let text = bericht::text(&h, &notiz, &g, &Default::default(), &Default::default());
+        return drop(std::fs::write(datei, format!("{text}\r\n\r\n{}", bericht::adresse(&notiz, &bericht::offene(&h, &g)))));
+    }
     if let Some(datei) = nach("--fuehler") {
         return fuehler_ausgeben(&datei);
     }
@@ -222,10 +229,16 @@ impl App {
         NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: self.haupt, uID: 1, ..Default::default() }
     }
 
+    fn umfang(&self) -> geraete::Umfang {
+        let s = self.kern.stand();
+        geraete::Umfang::von(&s.geraete, &s.k.geraete)
+    }
+
     fn symbol_zeigen(&mut self) {
         let s = self.kern.status();
         let profil = PROFILE.iter().find(|p| p.0 == self.kern.stand().k.profil).map_or("", |p| sprache::name(p.1));
-        let text = format!("Frostwave – {}{}", s.spiel.as_deref().unwrap_or(profil), if s.hinweise.is_empty() { "" } else { tx(" (Hinweise im Fenster)", " (see notes in the window)") });
+        let was = if self.umfang().kuehlung() { format!(" – {}", s.spiel.as_deref().unwrap_or(profil)) } else { String::new() };
+        let text = format!("Frostwave{was}{}", if s.hinweise.is_empty() { "" } else { tx(" (Hinweise im Fenster)", " (see notes in the window)") });
         let neu = (s.spiel.is_some(), text);
         if self.symbol_da && neu == self.symbol_zustand {
             return;
@@ -311,7 +324,10 @@ unsafe extern "system" fn haupt_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
         WM_TIMER => drop(mit(|a| a.symbol_zeigen())),
         WM_HOTKEY => {
             mit(|a| {
-                let n = wp.0;
+                let (n, u) = (wp.0, a.umfang());
+                if !(if n < 4 { u.kuehlung() } else { u.licht }) {
+                    return;
+                }
                 a.aendern(|k| if n < 4 { k.profil = PROFILE[n].0 } else { k.licht_an = !k.licht_an });
                 let k = &a.kern.stand().k;
                 let text = if n < 4 { tf!("Profil {}", "Profile {}", sprache::name(PROFILE[n].1)) } else { tf!("Beleuchtung {}", "Lighting {}", if k.licht_an { tx("an", "on") } else { tx("aus", "off") }) };
@@ -363,16 +379,20 @@ unsafe extern "system" fn haupt_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
 }
 
 unsafe fn menue(h: HWND) {
-    let Some(k) = mit(|a| a.kern.stand().k.clone()) else { return };
+    let Some((k, u)) = mit(|a| (a.kern.stand().k.clone(), a.umfang())) else { return };
     let Ok(m) = CreatePopupMenu() else { return };
     let punkt = |id: usize, text: &str, an: bool| drop(AppendMenuW(m, if an { MF_CHECKED } else { MF_STRING }, id, &HSTRING::from(text)));
     punkt(1, tx("Öffnen", "Open"), false);
-    let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
-    for (i, p) in PROFILE.iter().enumerate() {
-        punkt(10 + i, sprache::name(p.1), p.0 == k.profil);
+    if u.kuehlung() {
+        let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
+        for (i, p) in PROFILE.iter().enumerate() {
+            punkt(10 + i, sprache::name(p.1), p.0 == k.profil);
+        }
     }
-    let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
-    punkt(2, tx("Beleuchtung", "Lighting"), k.licht_an);
+    if u.licht {
+        let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
+        punkt(2, tx("Beleuchtung", "Lighting"), k.licht_an);
+    }
     let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
     punkt(3, tx("Beenden", "Quit"), false);
     let mut p = POINT::default();
@@ -616,7 +636,8 @@ unsafe extern "system" fn fenster_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             f.zeichnen();
         }),
         WM_CHAR => f(&mut |f| {
-            if let Some(z) = char::from_u32(wp.0 as u32).filter(|z| !z.is_control() && *z != ' ') {
+            // Außerhalb eines Eingabefelds bedient die Leertaste Knöpfe
+            if let Some(z) = char::from_u32(wp.0 as u32).filter(|z| !z.is_control() && (*z != ' ' || f.ui.tippt())) {
                 f.ui.e.zeichen = Some(z);
                 f.zeichnen();
             }
@@ -675,11 +696,44 @@ unsafe fn auftrag(h: HWND) {
         });
         return;
     }
+    let editor = |datei: &std::path::Path| {
+        let parameter = weit(&format!("\"{}\"", datei.display()));
+        ShellExecuteW(Some(h), w!("open"), w!("notepad.exe"), PCWSTR(parameter.as_ptr()), None, SW_SHOWNORMAL);
+    };
+    let warnen = |text: &str| drop(MessageBoxW(Some(h), &HSTRING::from(text), w!("Frostwave"), MB_ICONWARNING));
     if auftrag == Auftrag::Protokoll {
         if let Some(datei) = mit(|a| a.kern.logdatei()) {
-            let parameter = weit(&format!("\"{}\"", datei.display()));
-            ShellExecuteW(Some(h), w!("open"), w!("notepad.exe"), PCWSTR(parameter.as_ptr()), None, SW_SHOWNORMAL);
+            editor(&datei);
         }
+        return;
+    }
+    if auftrag == Auftrag::Bericht {
+        let Some(Some((datei, text))) = mit(|a| a.fenster.as_ref().map(|f| (a.kern.datei(bericht::DATEI), f.ansicht.berichtstext().0))) else { return };
+        if let Err(e) = std::fs::write(&datei, text) {
+            return warnen(&tf!("Der Bericht ließ sich nicht schreiben: {e}", "The report could not be written: {e}"));
+        }
+        editor(&datei);
+        mit(|a| a.fenster.as_mut().map(|f| {
+            f.ansicht.bericht = seiten::Berichtstand::Gezeigt;
+            f.neu_zeichnen();
+        }));
+        return;
+    }
+    if auftrag == Auftrag::BerichtSenden {
+        let Some(Some((datei, adresse))) = mit(|a| a.fenster.as_ref().map(|f| (a.kern.datei(bericht::DATEI), f.ansicht.berichtstext().1))) else { return };
+        let Some(text) = bericht::lesen(&datei) else {
+            return warnen(tx("Der Bericht ist leer oder fehlt. Bitte noch einmal ansehen.", "The report is empty or missing. Please view it again."));
+        };
+        if let Err(e) = bericht::in_zwischenablage(h, &text) {
+            return warnen(&tf!("Der Bericht ließ sich nicht kopieren: {e}", "The report could not be copied: {e}"));
+        }
+        if bericht::im_browser(&adresse).is_err() {
+            warnen(tx("Der Browser ließ sich nicht öffnen. Der Bericht ist kopiert. Öffne selbst github.com/t0m5d1n3r/frostwave/issues/new/choose und wähle „Device report“.", "The browser could not be opened. The report has been copied. Please open github.com/t0m5d1n3r/frostwave/issues/new/choose yourself and pick “Device report”."));
+        }
+        mit(|a| a.fenster.as_mut().map(|f| {
+            f.ansicht.bericht = seiten::Berichtstand::Kopiert;
+            f.neu_zeichnen();
+        }));
         return;
     }
     let getrennt = netz::verbinden();
@@ -805,9 +859,18 @@ fn bild_ausgeben(datei: &str, seite: usize, skin: usize, hoehe: usize, einzeln: 
             if std::env::args().any(|x| x == "--fremd") {
                 // So sieht es auf einem PC ohne die Geräte des Entwicklers aus
                 a.status.geraete.retain(|g| g.id.contains(':'));
+                a.status.geraete.insert(0, geraete::Geraet { id: "hid:1b1c:0c10".into(), art: geraete::Art::Luefter, name: "Corsair Commander Pro".into(), weg: geraete::Weg::Steuerung });
+                a.k.geraete.insert("hid:1b1c:0c10".into(), true);
                 a.status.gruppen = vec![("hid:1b1c:0c10:0".into(), 1, vec![912]), ("hid:1b1c:0c10:1".into(), 1, vec![905])];
                 (a.status.cpu, a.status.pumpe_upm) = (None, None);
             }
+            if std::env::args().any(|x| x == "--leer") {
+                // Ein PC, auf dem Frostwave nur erkennt, aber nichts steuern kann
+                a.status.geraete = vec![geraete::Geraet { id: geraete::BOARD.into(), art: geraete::Art::Mainboard, name: "MSI MAG B650 TOMAHAWK".into(), weg: geraete::Weg::Erkannt }, geraete::Geraet { id: "hid:1532:00b7".into(), art: geraete::Art::Maus, name: "Razer DeathAdder V3 Pro".into(), weg: geraete::Weg::Erkannt }];
+                (a.status.gruppen, a.status.cpu, a.status.pumpe_upm) = (vec![], None, None);
+            }
+            // Beispiele statt der echten Hardware dieses PCs
+            let _ = a.hardware.set(bericht::muster());
             if std::env::args().any(|x| x == "--neu") {
                 a.status.freie = [("9c:41", 3, luefter::Herkunft::Frei), ("07:d2", 1, luefter::Herkunft::Fremd), ("5e:b8", 4, luefter::Herkunft::Belegt)].map(|(n, anzahl, herkunft)| luefter::Freie { name: n.into(), anzahl, herkunft }).to_vec();
             }
@@ -819,9 +882,10 @@ fn bild_ausgeben(datei: &str, seite: usize, skin: usize, hoehe: usize, einzeln: 
             }
             a.standzeit = zahl("--zeit");
             a.k.spielwerte.insert(tx("beispiel.exe", "example.exe").into(), Spielwerte { upm: 1000, pumpe: 50 });
+            let kalt = a.status.cpu.is_none();
             a.verlauf = (0..720).map(|i| {
                 let last = if (250..520).contains(&i) { 1.0 } else { 0.0 };
-                (46 + (last * 24.0 + (i as f64 / 9.0).sin() * 3.0) as i32, 800 + (last * 400.0) as i32, 1500 + (last * 1300.0) as i32)
+                (if kalt { 0 } else { 46 + (last * 24.0 + (i as f64 / 9.0).sin() * 3.0) as i32 }, 800 + (last * 400.0) as i32, 1500 + (last * 1300.0) as i32)
             }).collect();
             let mut ui = Ui::neu(z, skins::skin(skin));
             for n in 0..2 {

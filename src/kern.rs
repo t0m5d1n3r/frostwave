@@ -257,6 +257,10 @@ impl Kern {
         *self.kopplung.lock().unwrap() = Some((gruppe, verbinden));
         self.wecken.setzen();
     }
+    /// Eine Datei im Ordner der Einstellungen.
+    pub fn datei(&self, name: &str) -> PathBuf {
+        self.ordner.join(name)
+    }
     pub fn logdatei(&self) -> PathBuf {
         self.ordner.join("protokoll.txt")
     }
@@ -722,12 +726,13 @@ impl Regelung {
     fn schutz_pruefen(&mut self, k: &Konfig) {
         let dt = self.gemessen.replace(Instant::now()).map_or(0.0, |t| t.elapsed().as_secs_f64().min(5.0));
         let vorher = self.drossel.anteil;
-        if !k.drosselschutz {
+        // Ohne steuerbare Kühlung gäbe es nichts hochzudrehen, also auch nichts zu melden
+        if !k.drosselschutz || !geraete::Umfang::von(&self.k.stand().geraete, &k.geraete).kuehlung() {
             self.drossel = Default::default();
         } else if let Some(t) = self.cpu {
             self.drossel.schritt(t, k.drosselschutz_temperatur, k.drosselschutz_minuten, dt);
             if self.drossel.anteil == 1.0 && vorher < 1.0 {
-                self.k.melden(&tf!("Drosselschutz: Der Prozessor hat {t} °C erreicht. Lüfter und Pumpe laufen mindestens {:.0} Minuten auf voller Leistung.", "Throttle guard: The processor has reached {t} °C. Fans and pump run at full power for at least {:.0} minutes.", self.drossel.rest / 60.0));
+                self.k.melden(&tf!("Drosselschutz: Der Prozessor hat {t} °C erreicht. Die Kühlung läuft mindestens {:.0} Minuten auf voller Leistung.", "Throttle guard: The processor has reached {t} °C. Cooling runs at full power for at least {:.0} minutes.", self.drossel.rest / 60.0));
             } else if self.drossel.anteil == 0.75 && vorher == 1.0 {
                 self.k.log(tx("Drosselschutz: Der Prozessor ist abgekühlt, die Kühlung geht in Stufen zurück", "Throttle guard: The processor has cooled down, cooling is stepping back"));
             } else if self.drossel.anteil == 0.0 && vorher > 0.0 {

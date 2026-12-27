@@ -60,6 +60,7 @@ impl Geraet {
             Weg::Eigen if self.id == PUMPE => tx("Pumpe und Temperatur", "Pump and temperature"),
             Weg::Eigen if self.id == LIANLI => tx("Lüfter und Licht", "Fans and lights"),
             Weg::Eigen => tx("Licht", "Lights"),
+            Weg::Steuerung if !steuerungen::kuehlt(&self.id).0 => tx("Pumpe · noch nicht am Gerät erprobt", "Pump · not yet tested on real hardware"),
             Weg::Steuerung => tx("Lüfter · noch nicht am Gerät erprobt", "Fans · not yet tested on real hardware"),
             Weg::LampArray => tx("Licht · offener Standard", "Lights · open standard"),
             Weg::OpenRgb => tx("Licht · über OpenRGB", "Lights · through OpenRGB"),
@@ -69,14 +70,18 @@ impl Geraet {
         }
     }
     pub fn symbol(&self) -> char {
-        match self.art {
-            Art::Mainboard => '\u{E950}',
-            Art::Luefter => '\u{E9CA}',
-            Art::Ram => '\u{E964}',
-            Art::Tastatur => '\u{E765}',
-            Art::Maus => '\u{E962}',
-            Art::Weitere => '\u{E793}',
-        }
+        symbol(self.art)
+    }
+}
+
+pub fn symbol(a: Art) -> char {
+    match a {
+        Art::Mainboard => '\u{E950}',
+        Art::Luefter => '\u{E9CA}',
+        Art::Ram => '\u{E964}',
+        Art::Tastatur => '\u{E765}',
+        Art::Maus => '\u{E962}',
+        Art::Weitere => '\u{E793}',
     }
 }
 
@@ -91,8 +96,42 @@ pub fn art_name(a: Art) -> &'static str {
     }
 }
 
+/// Was es auf diesem PC zu bedienen gibt. Danach richtet sich, welche Seiten und Schalter zu sehen sind; gespeicherte
+/// Einstellungen bleiben davon unberührt.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Umfang {
+    pub luefter: bool,
+    pub pumpe: bool,
+    pub temperatur: bool,
+    pub licht: bool,
+    pub luefterlicht: bool,
+    pub display: bool,
+}
+impl Umfang {
+    pub fn von(geraete: &[Geraet], wahl: &BTreeMap<String, bool>) -> Umfang {
+        if geraete.is_empty() {
+            // Das Mainboard steht immer in der Liste; ist sie leer, läuft die erste Suche noch
+            return Umfang { luefter: true, pumpe: true, temperatur: true, licht: true, luefterlicht: true, display: false };
+        }
+        let an = |id: &str| geraete.iter().any(|g| g.id == id && g.gewaehlt(wahl));
+        let weg = |w: Weg| geraete.iter().filter(move |g| g.weg == w && g.gewaehlt(wahl));
+        let (luefter, pumpe) = weg(Weg::Steuerung).map(|g| steuerungen::kuehlt(&g.id)).fold((an(LIANLI), an(PUMPE)), |a, b| (a.0 || b.0, a.1 || b.1));
+        Umfang {
+            luefter,
+            pumpe,
+            temperatur: geraete.iter().any(|g| g.id == PUMPE || g.weg == Weg::Messen),
+            licht: [LIANLI, AURA, RAM, AZOTH].into_iter().any(an) || weg(Weg::LampArray).chain(weg(Weg::OpenRgb)).next().is_some(),
+            luefterlicht: an(LIANLI),
+            display: an(AZOTH),
+        }
+    }
+    pub fn kuehlung(&self) -> bool {
+        self.luefter || self.pumpe
+    }
+}
+
 /// Hersteller nach USB-Kennung
-fn hersteller(vid: u16) -> Option<&'static str> {
+pub fn hersteller(vid: u16) -> Option<&'static str> {
     Some(match vid {
         0x0B05 => "ASUS",
         0x1B1C => "Corsair",
@@ -123,7 +162,7 @@ fn hersteller(vid: u16) -> Option<&'static str> {
 }
 
 /// Setzt Hersteller und Modell zusammen, ohne den Hersteller doppelt zu nennen.
-fn benennen(firma: &str, modell: &str, sonst: &str) -> String {
+pub fn benennen(firma: &str, modell: &str, sonst: &str) -> String {
     let modell = if modell.trim().is_empty() { sonst } else { modell.trim() };
     // „ROG“ steht für ASUS, das muss niemand zusätzlich lesen
     if firma.is_empty() || modell.to_lowercase().contains(&firma.to_lowercase()) || modell.starts_with("ROG ") { modell.into() } else { format!("{firma} {modell}") }
@@ -225,7 +264,7 @@ pub fn muster() -> Vec<Geraet> {
 }
 
 /// Mäuse melden oft auch eine Tastatur und umgekehrt. Es zählt der Name, sonst die erste Schnittstelle.
-fn art_bestimmen(produkt: &str, teile: &[HidAngaben]) -> Option<Art> {
+pub fn art_bestimmen(produkt: &str, teile: &[HidAngaben]) -> Option<Art> {
     let p = produkt.to_lowercase();
     let gibt = |n: u16| teile.iter().any(|t| (t.seite, t.nutzung) == (1, n));
     if !gibt(6) && !gibt(2) {
@@ -244,7 +283,7 @@ fn art_bestimmen(produkt: &str, teile: &[HidAngaben]) -> Option<Art> {
     })
 }
 
-fn kurz(firma: &str) -> String {
+pub fn kurz(firma: &str) -> String {
     let f = firma.trim();
     let l = f.to_lowercase();
     for (teil, name) in [
@@ -259,9 +298,25 @@ fn kurz(firma: &str) -> String {
     if matches!(l.as_str(), "" | "unknown" | "undefined" | "to be filled by o.e.m.") { String::new() } else { f.into() }
 }
 
-/// Bestückte Speichermodule aus den SMBIOS-Tabellen (Typ 17): Bezeichnung des ersten und Anzahl.
+/// Ein bestücktes Speichermodul. Die Seriennummer steht auch in der Tabelle, wird aber bewusst nicht gelesen.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Modul {
+    pub name: String,
+    pub mb: u32,
+    /// Nummer der Bauart nach SMBIOS, etwa 26 für DDR4
+    pub bauart: u8,
+    pub takt: u16,
+}
+
+/// Bezeichnung des ersten Moduls und Anzahl.
 fn speicher(t: &[u8]) -> Option<(String, usize)> {
-    let mut module: Vec<String> = vec![];
+    let m = module(t);
+    m.first().map(|erstes| (erstes.name.clone(), m.len()))
+}
+
+/// Bestückte Speichermodule aus den SMBIOS-Tabellen (Typ 17).
+pub fn module(t: &[u8]) -> Vec<Modul> {
+    let mut module: Vec<Modul> = vec![];
     let mut i = 0;
     while i + 4 <= t.len() {
         let laenge = t[i + 1] as usize;
@@ -270,17 +325,23 @@ fn speicher(t: &[u8]) -> Option<(String, usize)> {
             break;
         }
         // Die Texte stehen hinter dem festen Teil, jeder mit einer Null am Ende, ganz zum Schluss eine zweite
-        let ende = (texte..t.len() - 1).find(|&k| t[k] == 0 && t[k + 1] == 0)?;
-        if t[i] == 17 && laenge >= 0x1B && u16::from_le_bytes([t[i + 0x0C], t[i + 0x0D]]) != 0 {
+        let Some(ende) = (texte..t.len() - 1).find(|&k| t[k] == 0 && t[k + 1] == 0) else { break };
+        let zahl = |stelle: usize| u16::from_le_bytes([t[i + stelle], t[i + stelle + 1]]);
+        if t[i] == 17 && laenge >= 0x1B && zahl(0x0C) != 0 {
             let text = |stelle: usize| match t[i + stelle] {
                 0 => String::new(),
                 n => t[texte..ende].split(|&b| b == 0).nth(n as usize - 1).map(|s| String::from_utf8_lossy(s).trim().to_string()).unwrap_or_default(),
             };
-            module.push(benennen(&kurz(&text(0x17)), &text(0x1A), tx("Arbeitsspeicher", "memory")));
+            let mb = match zahl(0x0C) {
+                0x7FFF if laenge >= 0x20 => zahl(0x1C) as u32 | (zahl(0x1E) as u32) << 16,
+                n if n & 0x8000 != 0 => (n & 0x7FFF) as u32 / 1024,
+                n => n as u32,
+            };
+            module.push(Modul { name: benennen(&kurz(&text(0x17)), &text(0x1A), tx("Arbeitsspeicher", "memory")), mb, bauart: t[i + 0x12], takt: if laenge >= 0x22 { zahl(0x20) } else { zahl(0x15) } });
         }
         i = ende + 2;
     }
-    module.first().map(|m| (m.clone(), module.len()))
+    module
 }
 
 /// Zusammenfassung für das Protokoll.
@@ -310,6 +371,26 @@ mod tests {
             let _ = speicher(&t[..n]);
         }
         assert_eq!(speicher(&[17, 0, 0, 0, 0, 0]), None);
+    }
+
+    #[test]
+    fn nur_vorhandenes_zeigen() {
+        let g = |id: &str, weg| Geraet { id: id.into(), art: Art::Weitere, name: String::new(), weg };
+        let keine = BTreeMap::new();
+        let nichts = Umfang { luefter: false, pumpe: false, temperatur: false, licht: false, luefterlicht: false, display: false };
+        // Ein PC, auf dem Frostwave nur erkennt
+        assert_eq!(Umfang::von(&[g(BOARD, Weg::Erkannt), g(RAM, Weg::Erkannt), g("hid:1532:00b7", Weg::Erkannt)], &keine), nichts);
+        // Der PC des Entwicklers, und derselbe mit abgewählter Tastatur
+        let eigene = [g(PUMPE, Weg::Eigen), g(AURA, Weg::Eigen), g(LIANLI, Weg::Eigen), g(RAM, Weg::Eigen), g(AZOTH, Weg::Eigen)];
+        let alles = Umfang { luefter: true, pumpe: true, temperatur: true, licht: true, luefterlicht: true, display: true };
+        assert_eq!(Umfang::von(&eigene, &keine), alles);
+        assert_eq!(Umfang::von(&eigene, &BTreeMap::from([(AZOTH.into(), false)])), Umfang { display: false, ..alles });
+        // Ungetestete Kühlung zählt erst, wenn sie eingeschaltet ist
+        let kraken = [g(BOARD, Weg::Messen), g("hid:1e71:2007", Weg::Steuerung), g("openrgb:x", Weg::OpenRgb)];
+        assert_eq!(Umfang::von(&kraken, &keine), Umfang { temperatur: true, licht: true, ..nichts });
+        assert_eq!(Umfang::von(&kraken, &BTreeMap::from([("hid:1e71:2007".into(), true)])), Umfang { temperatur: true, licht: true, pumpe: true, ..nichts });
+        // Vor der ersten Suche soll nichts verschwinden und wieder auftauchen
+        assert!(Umfang::von(&[], &keine).kuehlung());
     }
 
     #[test]

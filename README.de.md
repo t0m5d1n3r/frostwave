@@ -23,7 +23,7 @@
 
 <h2 align="center">Dein PC weiß, wann du spielst. Deine Kühlung jetzt auch.</h2>
 
-**Startest du ein Spiel, drehen Lüfter und Pumpe auf. Hörst du auf, wird dein PC wieder leise.** Das macht Frostwave von allein. Dazu lässt es einen Lichteffekt über deine Geräte laufen und bringt dein eigenes GIF auf die Tastatur. Alles in einem einzigen Programm mit 1,8 MB.
+**Startest du ein Spiel, drehen Lüfter und Pumpe auf. Hörst du auf, wird dein PC wieder leise.** Das macht Frostwave von allein. Dazu lässt es einen Lichteffekt über deine Geräte laufen und bringt dein eigenes GIF auf die Tastatur. Alles in einem einzigen Programm mit 1,9 MB.
 
 ## Warum Frostwave
 
@@ -75,6 +75,8 @@ Zehn Skins, vom hellen Arktis bis zur Neonstadt bei Nacht. Oder lade dein eigene
 
 Das Setup findet Mainboard, Lüftersteuerungen, RAM, Tastatur und Maus. Du schaltest ein, was Frostwave steuern soll, fertig. Ändern kannst du es jederzeit.
 
+Du siehst nur, was dein PC wirklich hat: Ohne steuerbare Pumpe gibt es keine Pumpenregler, ohne Tastatur mit Display keine Seite dafür.
+
 Neue Lian-Li-Funklüfter? Frostwave findet sie und koppelt sie mit einem Klick, ohne L-Connect.
 
 <p align="center"><img src="bilder/setup-de.webp" width="560" alt="Animation des Setups mit Beispielgeräten: suchen, Geräte wählen, Optionen wählen, fertig"></p>
@@ -84,6 +86,7 @@ Neue Lian-Li-Funklüfter? Frostwave findet sie und koppelt sie mit einem Klick, 
 - **Vier Profile:** Automatik, Leise, Leistung und Manuell, auch per Tastenkürzel.
 - **Kühlkurven,** die du mit der Maus ziehst.
 - **Dunkel, wenn du weg bist:** Das Licht geht aus, wenn der PC gesperrt ist, der Bildschirm aus ist oder nach Zeitplan.
+- **Hardware melden:** Frostwave liest selbst aus, was es noch nicht steuern kann, und schreibt einen Bericht zum Einbauen. Du liest den Bericht vorher und schickst ihn selbst ab.
 - **Deutsch und Englisch:** richtet sich nach Windows oder nach deiner Wahl.
 
 ## Schnellstart
@@ -116,7 +119,7 @@ Neue Lian-Li-Funklüfter? Frostwave findet sie und koppelt sie mit einem Klick, 
 **Bekannte Grenzen**
 
 - Lüfter an anderen Mainboards lassen sich nicht steuern. Der Lüfterchip ist bei jedem Modell anders belegt, und ein falscher Wert könnte eine Pumpe anhalten.
-- Ohne Prozessortemperatur tun Kühlkurven und Drosselschutz nichts. Das betrifft alle Mainboards, die oben nicht genannt sind.
+- Kühlkurven und Drosselschutz brauchen die Prozessortemperatur. Auf Mainboards, die oben nicht genannt sind, ist sie nicht lesbar, deshalb blendet Frostwave beides dort aus.
 - Geräte ohne Schalter werden nur erkannt, nicht gesteuert.
 - Im Display der Azoth ist Platz für eine Animation, in 16 Graustufen. Längere GIFs werden auf 36 Bilder gekürzt. Getestet ist die Übertragung einer mitgelieferten Animation; eigene GIFs nehmen denselben Weg, wurden aber noch nicht an einer echten Tastatur ausprobiert.
 
@@ -124,7 +127,7 @@ Neue Lian-Li-Funklüfter? Frostwave findet sie und koppelt sie mit einem Klick, 
 
 | Gemessen auf dem Entwicklungs-PC | |
 |---|---|
-| Installer und Programm in einer Datei | **1,8 MB** |
+| Installer und Programm in einer Datei | **1,9 MB** |
 | Fenster öffnen | **0,2 bis 0,4 s**, bei Neo-City etwa 1 s |
 | Arbeitsspeicher mit offenem Fenster | **etwa 55 MB** |
 | Prozessor bei einer Welle auf allen Geräten während eines Spiels | **etwa 1 %** der Gesamtleistung (8 Threads) |
@@ -144,6 +147,26 @@ Frostwave schreibt nur an Geräte, die es kennt. Ungetestete Kühlung bleibt aus
 <br>
 
 Frostwave erkennt es, kann es aber nicht steuern. Ist es ein RGB-Gerät, installiere [OpenRGB](https://openrgb.org), starte dort den SDK-Server und klicke auf der Seite System auf **Neu suchen**.
+
+</details>
+
+<details>
+<summary><b>Mein Gerät fehlt ganz. Was kann ich tun?</b></summary>
+<br>
+
+Öffne die Seite System. Unter **Noch nicht steuerbar** listet Frostwave von selbst auf, was es gefunden hat, aber noch nicht steuern kann. Lüfter, die direkt am Mainboard hängen, melden ihr Modell nicht; die kannst du dazuschreiben. Im Bericht stehen Mainboard, Speichermodule, Grafikkarte und die technischen Angaben der USB- und Bluetooth-Geräte. Seriennummern, Benutzer- und PC-Name, Dateien und Spiele stehen nicht darin.
+
+Du siehst den ganzen Bericht als Text und kannst jede Zeile löschen. Der zweite Knopf kopiert ihn und öffnet das Formular auf GitHub, dort fügst du ihn ein. Dafür brauchst du ein GitHub-Konto, und der Bericht ist dann öffentlich. Frostwave selbst sendet nichts.
+
+Ein Bericht ist der erste Schritt, keine Zusage: Manche Geräte lassen sich nur mit einem eigenen Treiber oder gar nicht steuern.
+
+</details>
+
+<details>
+<summary><b>Warum fehlen bei mir Seiten, die auf den Bildern zu sehen sind?</b></summary>
+<br>
+
+Frostwave zeigt nur, was es auf deinem PC steuern kann. Die Bilder stammen von einem PC, auf dem alles vorhanden ist. Schaltest du ein Gerät auf der Seite System ein, erscheint auch die passende Seite. Deine Einstellungen bleiben gespeichert, wenn ein Gerät fehlt.
 
 </details>
 
@@ -192,7 +215,7 @@ Zum Aktualisieren das neue Setup starten, deine Einstellungen bleiben. Entfernen
 
 ## Mitmachen
 
-Am meisten hilfst du, wenn du Frostwave mit Hardware ausprobierst, die mit 🧪 markiert ist, und [**einen Gerätebericht schickst**](https://github.com/t0m5d1n3r/frostwave/issues/new/choose). „Funktioniert“ ist genauso wertvoll wie eine Fehlermeldung. Hinweise zum Code stehen in [CONTRIBUTING.md](CONTRIBUTING.md) (Englisch).
+Am meisten hilfst du, wenn du Frostwave mit Hardware ausprobierst, die mit 🧪 markiert ist oder noch fehlt, und auf der Seite System unter **Noch nicht steuerbar** einen Bericht schickst. Ohne Programm geht es [**direkt auf GitHub**](https://github.com/t0m5d1n3r/frostwave/issues/new/choose). „Funktioniert“ ist genauso wertvoll wie eine Fehlermeldung. Hinweise zum Code stehen in [CONTRIBUTING.md](CONTRIBUTING.md) (Englisch).
 
 <details>
 <summary><b>Selbst bauen</b></summary>
