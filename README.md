@@ -30,7 +30,7 @@
 **Frostwave replaces L-Connect 3, AI Suite 3 and Armoury Crate on one very specific PC.** It notices when you start a game, turns up the cooling and goes quiet again afterwards.
 
 > [!IMPORTANT]
-> Frostwave talks directly to hardware and was built for the [devices listed below](#-hardware). Nothing else has been tested. The app itself is currently in German.
+> Frostwave talks directly to hardware and was built for the [devices listed below](#-hardware). Nothing else has been tested.
 
 ## ⚡ Highlights
 
@@ -67,7 +67,7 @@ Fans, motherboard, RGB headers, memory and keyboard show the same effect in sync
 
 Velvet, steel, synthwave, northern lights and more. Or load your own picture: Frostwave crops it, picks matching colours and keeps the text readable.
 
-<p align="center"><img src="bilder/skins.webp" width="100%" alt="Animation: Frostwave switching between its ten skins"></p>
+<p align="center"><img src="bilder/skins-en.webp" width="100%" alt="Animation: Frostwave switching between its ten skins"></p>
 
 ## 📊 Measured, not promised
 
@@ -91,11 +91,13 @@ On any other motherboard, pump control stays off, because the fan chip is wired 
 
 ## 📦 Install
 
-<img align="right" src="bilder/installer.jpg" width="340" alt="Frostwave installer">
+<img align="right" src="bilder/installer-en.jpg" width="340" alt="Frostwave installer">
 
 1. Download [**Frostwave-Setup.exe**](https://github.com/t0m5d1n3r/frostwave/releases/latest/download/Frostwave-Setup.exe) and run it.
-2. Choose autostart and shortcuts, then click **Installieren**.
+2. Choose autostart and shortcuts, then click **Install**.
 3. Close or uninstall L-Connect, AI Suite and Armoury Crate. Otherwise two apps fight over the same devices.
+
+Frostwave speaks English and German. It follows your Windows language; you can switch in the installer or on the System page.
 
 To remove it, go to Settings → Apps → Frostwave. You can keep your settings.
 

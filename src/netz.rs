@@ -1,6 +1,7 @@
 //! Netzlaufwerke des angemeldeten Benutzers auch hier verfügbar machen. Windows führt sie je Anmeldung, und ein
 //! Programm mit Administratorrechten gehört zu einer anderen Anmeldung: seine Dateiauswahl zeigt sie sonst nicht.
 
+use crate::sprache::tf;
 use crate::system::{registry_schluessel, registry_text, weit, HKCU};
 use std::{collections::BTreeMap, sync::mpsc, thread, time::Duration};
 use windows::{
@@ -81,10 +82,10 @@ pub fn verbinden() -> Vec<String> {
     while let Ok((laufwerk, code)) = empfaenger.recv_timeout(bis.saturating_duration_since(std::time::Instant::now())) {
         offen.retain(|x| *x != laufwerk);
         if code != 0 {
-            fehler.push(format!("{laufwerk} (Fehler {code})"));
+            fehler.push(tf!("{laufwerk} (Fehler {code})", "{laufwerk} (error {code})"));
         }
     }
-    fehler.extend(offen.into_iter().map(|l| format!("{l} (antwortet nicht)")));
+    fehler.extend(offen.into_iter().map(|l| tf!("{l} (antwortet nicht)", "{l} (not responding)")));
     fehler
 }
 

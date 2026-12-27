@@ -15,6 +15,7 @@ mod ram;
 mod seiten;
 mod skins;
 mod spiele;
+mod sprache;
 mod system;
 mod tinyuz;
 mod ui;
@@ -24,6 +25,7 @@ mod zeichen;
 use kern::Kern;
 use konfig::Spielwerte;
 use seiten::{Ansicht, Auftrag, PROFILE};
+use sprache::{tf, tx, Sprache};
 use std::{cell::RefCell, path::PathBuf, sync::{atomic::Ordering::Relaxed, Arc}, thread::JoinHandle};
 use system::{weit, Ereignis};
 use ui::{taste, Ui, Zeichner};
@@ -127,7 +129,7 @@ fn main() {
         messwerte_schreiben(kern.clone(), datei, nach("--zuschlag").and_then(|z| z.parse().ok()).unwrap_or(0));
     }
     if let Err(e) = laufen(kern.clone(), faeden, beenden, zeigen, !args.iter().any(|a| a == "--tray")) {
-        kern.log(&format!("FEHLER Oberfläche: {e}"));
+        kern.log(&tf!("FEHLER Oberfläche: {e}", "ERROR Interface: {e}"));
     }
     if let Some(app) = APP.with(|a| a.borrow_mut().take()) {
         unsafe { drop(Shell_NotifyIconW(NIM_DELETE, &app.eintrag())) };
@@ -208,8 +210,8 @@ impl App {
 
     fn symbol_zeigen(&mut self) {
         let s = self.kern.status();
-        let profil = PROFILE.iter().find(|p| p.0 == self.kern.stand().k.profil).map_or("", |p| p.1);
-        let text = format!("Frostwave – {}{}", s.spiel.as_deref().unwrap_or(profil), if s.hinweise.is_empty() { "" } else { " (Hinweise im Fenster)" });
+        let profil = PROFILE.iter().find(|p| p.0 == self.kern.stand().k.profil).map_or("", |p| sprache::name(p.1));
+        let text = format!("Frostwave – {}{}", s.spiel.as_deref().unwrap_or(profil), if s.hinweise.is_empty() { "" } else { tx(" (Hinweise im Fenster)", " (see notes in the window)") });
         let neu = (s.spiel.is_some(), text);
         if self.symbol_da && neu == self.symbol_zustand {
             return;
@@ -243,7 +245,7 @@ impl App {
             unsafe {
                 if an {
                     if RegisterHotKey(Some(self.haupt), i, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_F5.0 as u32 + i as u32).is_err() {
-                        self.kern.log(&format!("Hinweis Strg+Alt+F{} ist schon von einem anderen Programm belegt", i + 5));
+                        self.kern.log(&tf!("Hinweis Strg+Alt+F{} ist schon von einem anderen Programm belegt", "Note Ctrl+Alt+F{} is already used by another program", i + 5));
                     }
                 } else {
                     let _ = UnregisterHotKey(Some(self.haupt), i);
@@ -267,7 +269,7 @@ impl App {
     fn anwenden(&mut self, k: konfig::Konfig) {
         self.kern.uebernehmen(k);
         if let Err(e) = self.kern.speichern() {
-            self.kern.log(&format!("FEHLER {e}"));
+            self.kern.log(&tf!("FEHLER {e}", "ERROR {e}"));
             self.benachrichtigen(&e, true);
         }
         self.kuerzel_setzen();
@@ -298,7 +300,7 @@ unsafe extern "system" fn haupt_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
                 let n = wp.0;
                 a.aendern(|k| if n < 4 { k.profil = PROFILE[n].0 } else { k.licht_an = !k.licht_an });
                 let k = &a.kern.stand().k;
-                let text = if n < 4 { format!("Profil {}", PROFILE[n].1) } else { format!("Beleuchtung {}", if k.licht_an { "an" } else { "aus" }) };
+                let text = if n < 4 { tf!("Profil {}", "Profile {}", sprache::name(PROFILE[n].1)) } else { tf!("Beleuchtung {}", "Lighting {}", if k.licht_an { tx("an", "on") } else { tx("aus", "off") }) };
                 a.benachrichtigen(&text, false);
             });
         }
@@ -350,15 +352,15 @@ unsafe fn menue(h: HWND) {
     let Some(k) = mit(|a| a.kern.stand().k.clone()) else { return };
     let Ok(m) = CreatePopupMenu() else { return };
     let punkt = |id: usize, text: &str, an: bool| drop(AppendMenuW(m, if an { MF_CHECKED } else { MF_STRING }, id, &HSTRING::from(text)));
-    punkt(1, "Öffnen", false);
+    punkt(1, tx("Öffnen", "Open"), false);
     let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
     for (i, p) in PROFILE.iter().enumerate() {
-        punkt(10 + i, p.1, p.0 == k.profil);
+        punkt(10 + i, sprache::name(p.1), p.0 == k.profil);
     }
     let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
-    punkt(2, "Beleuchtung", k.licht_an);
+    punkt(2, tx("Beleuchtung", "Lighting"), k.licht_an);
     let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
-    punkt(3, "Beenden", false);
+    punkt(3, tx("Beenden", "Quit"), false);
     let mut p = POINT::default();
     let _ = GetCursorPos(&mut p);
     let _ = SetForegroundWindow(h); // sonst schließt sich das Menü nicht beim Klick daneben
@@ -410,7 +412,7 @@ fn fenster_oeffnen() {
                 true
             }
             Err(e) => {
-                a.kern.log(&format!("FEHLER Fenster: {e}"));
+                a.kern.log(&tf!("FEHLER Fenster: {e}", "ERROR Window: {e}"));
                 false
             }
         });
@@ -461,6 +463,7 @@ impl Fenster {
     fn zeichnen(&mut self) {
         let skin = self.ansicht.k.skin;
         let pixel = self.pixel();
+        let schon = std::mem::take(&mut self.ansicht.geaendert);
         // Ändert sich beim Zeichnen etwas, zeigt erst das nächste Bild den neuen Stand
         for _ in 0..3 {
             unsafe { self.ui.z.ziel.BeginDraw() };
@@ -477,7 +480,10 @@ impl Fenster {
             self.titelleiste();
         }
         unsafe {
-            if self.ansicht.geaendert {
+            // Nur eine neue Änderung startet die Wartezeit, nicht jedes Neuzeichnen: sonst hielte eine bewegte Maus das Speichern auf
+            let neu = self.ansicht.geaendert;
+            self.ansicht.geaendert |= schon;
+            if neu {
                 // Kurz warten: beim Ziehen eines Reglers soll nicht jede Zwischenstufe an die Geräte gehen
                 SetTimer(Some(self.hwnd), T_ANWENDEN, 250, None);
             }
@@ -626,7 +632,7 @@ unsafe fn auftrag(h: HWND) {
     }
     let getrennt = netz::verbinden();
     if !getrennt.is_empty() {
-        mit(|a| a.kern.log(&format!("Hinweis Netzlaufwerke nicht verbunden: {}", getrennt.join(", "))));
+        mit(|a| a.kern.log(&tf!("Hinweis Netzlaufwerke nicht verbunden: {}", "Note Network drives not connected: {}", getrennt.join(", "))));
     }
     let Some(pfad) = datei_waehlen(h, auftrag) else { return };
     if auftrag == Auftrag::Bild {
@@ -665,14 +671,15 @@ unsafe fn auftrag(h: HWND) {
 
 unsafe fn datei_waehlen(h: HWND, art: Auftrag) -> Option<String> {
     let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    let art_name = HSTRING::from(if art == Auftrag::Bild { tx("Bilder", "Pictures") } else { tx("Programme", "Programs") });
     let waehlen = || -> windows::core::Result<String> {
         let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
         if art == Auftrag::Ordner {
             d.SetOptions(d.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
         } else if art == Auftrag::Bild {
-            d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Bilder"), pszSpec: w!("*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.gif;*.tif;*.tiff;*.heic;*.avif") }])?;
+            d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(art_name.as_ptr()), pszSpec: w!("*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.gif;*.tif;*.tiff;*.heic;*.avif") }])?;
         } else {
-            d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Programme"), pszSpec: w!("*.exe") }])?;
+            d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(art_name.as_ptr()), pszSpec: w!("*.exe") }])?;
         }
         d.Show(Some(h))?;
         let p = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
@@ -689,6 +696,8 @@ unsafe fn datei_waehlen(h: HWND, art: Auftrag) -> Option<String> {
 
 /// Zeichnet eine Seite mit Beispielwerten in eine BMP-Datei, ohne die Hardware anzufassen.
 fn bild_ausgeben(datei: &str, seite: usize, skin: usize, hoehe: usize, einzeln: bool) {
+    let sprache = if std::env::args().any(|a| a == "--englisch") { Sprache::Englisch } else { Sprache::Deutsch };
+    sprache::setzen(sprache);
     if let Some(n) = std::env::args().skip_while(|x| x != "--installer").nth(1).and_then(|n| n.parse().ok()) {
         let e = in_bild(620, 470, |z| unsafe {
             let (mut a, mut ui) = (einrichten::Ansicht::muster(n), Ui::neu(z, skins::skin(skins::SETUP)));
@@ -703,6 +712,7 @@ fn bild_ausgeben(datei: &str, seite: usize, skin: usize, hoehe: usize, einzeln: 
     let ordner = std::env::temp_dir().join(format!("frostwave-bild-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&ordner);
     let kern = Kern::neu(ordner.clone());
+    sprache::setzen(sprache);
     let zeit = std::time::Instant::now();
     let ergebnis = in_bild(b, h, |z| {
         unsafe {
@@ -713,10 +723,10 @@ fn bild_ausgeben(datei: &str, seite: usize, skin: usize, hoehe: usize, einzeln: 
                     let _ = std::fs::write(format!("{datei}.fehler.txt"), e);
                 }
             }
-            (a.seite, a.k.skin, a.k.synchron) = (seite, skin, !einzeln);
+            (a.seite, a.k.skin, a.k.synchron, a.k.sprache) = (seite, skin, !einzeln, sprache);
             a.status.gruppen = vec![("01:0a".into(), 3, vec![812, 805, 799]), ("02:0b".into(), 3, vec![801, 808, 811])];
             (a.status.cpu, a.status.pumpe_upm, a.status.pumpe_soll, a.status.luefter_soll) = (Some(47), Some(1523), 25, 800);
-            a.k.spielwerte.insert("beispiel.exe".into(), Spielwerte { upm: 1000, pumpe: 50 });
+            a.k.spielwerte.insert(tx("beispiel.exe", "example.exe").into(), Spielwerte { upm: 1000, pumpe: 50 });
             a.verlauf = (0..720).map(|i| {
                 let last = if (250..520).contains(&i) { 1.0 } else { 0.0 };
                 (46 + (last * 24.0 + (i as f64 / 9.0).sin() * 3.0) as i32, 800 + (last * 400.0) as i32, 1500 + (last * 1300.0) as i32)

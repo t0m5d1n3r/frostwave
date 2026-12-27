@@ -1,5 +1,6 @@
 //! Beleuchtung an USB: Aura-Controller des Mainboards und Tastatur ROG Azoth.
 
+use crate::sprache::{tf, tx};
 use crate::{effekte::*, konfig::{Konfig, Licht}, system::*};
 use std::{collections::HashMap, thread::sleep, time::{Duration, Instant}};
 
@@ -16,19 +17,19 @@ pub struct Aura {
 
 impl Aura {
     pub fn neu() -> Ergebnis<Aura> {
-        let mut a = Aura { usb: Hid::neu("vid_0b05&pid_18f3", "Der Aura-Controller")?, board_leds: 0, rgb: 0, argb: 0, kanaele: vec![], gesendet: HashMap::new() };
+        let mut a = Aura { usb: Hid::neu("vid_0b05&pid_18f3", tx("Der Aura-Controller", "The Aura controller"))?, board_leds: 0, rgb: 0, argb: 0, kanaele: vec![], gesendet: HashMap::new() };
         // Aufbau der Konfiguration: Byte 2 = ARGB-Anschlüsse, 27 = feste LEDs samt 12-V-Anschlüssen, 29 = 12-V-Anschlüsse
         let k = a.fragen(0xB0, 0x30)?;
         a.argb = (k[4 + 2] as usize).min(2);
         a.rgb = (k[4 + 29] as usize).min(2);
-        a.board_leds = (k[4 + 27] as usize).checked_sub(a.rgb).filter(|&n| n <= 14).ok_or("Unerwartete LED-Anzahl vom Aura-Controller")?;
+        a.board_leds = (k[4 + 27] as usize).checked_sub(a.rgb).filter(|&n| n <= 14).ok_or(tx("Unerwartete LED-Anzahl vom Aura-Controller", "Unexpected LED count from the Aura controller"))?;
         a.senden(&[0xEC, 0x52, 0x53, 0x00, 0x01])?;
         sleep(Duration::from_millis(50));
         Ok(a)
     }
 
     pub fn aufbau(&self) -> String {
-        format!("{} LEDs, {} RGB- und {} ARGB-Anschlüsse", self.board_leds, self.rgb, self.argb)
+        tf!("{} LEDs, {} RGB- und {} ARGB-Anschlüsse", "{} LEDs, {} RGB and {} ARGB headers", self.board_leds, self.rgb, self.argb)
     }
 
     /// Bereitet die Bilder für diese Einstellung vor und übernimmt die Steuerung.
@@ -135,7 +136,7 @@ impl Aura {
                 return Ok(r);
             }
         }
-        Err("Der Aura-Controller antwortet nicht".into())
+        Err(tx("Der Aura-Controller antwortet nicht", "The Aura controller is not responding").into())
     }
 }
 
@@ -174,7 +175,7 @@ const TASTEN: [u8; 82] = [
 
 impl Tastatur {
     pub fn neu() -> Ergebnis<Tastatur> {
-        Ok(Tastatur { usb: Hid::neu("vid_0b05&pid_1ace&mi_02&col02", "Der ROG Omni Receiver")?, bild: vec![], verloren: 0 })
+        Ok(Tastatur { usb: Hid::neu("vid_0b05&pid_1ace&mi_02&col02", tx("Der ROG Omni Receiver", "The ROG Omni Receiver"))?, bild: vec![], verloren: 0 })
     }
 
     /// Dauerhaft: in der Tastatur speichern, damit es auch nach dem Ausschalten und ohne PC gilt.
@@ -212,10 +213,10 @@ impl Tastatur {
                 return Ok(());
             }
             if r[1] == 0xFF && r[2] == 0xAA {
-                return Err("Die Azoth lehnt den Lichtbefehl ab".into());
+                return Err(tx("Die Azoth lehnt den Lichtbefehl ab", "The Azoth rejected the lighting command").into());
             }
         }
-        Err("Die Azoth antwortet nicht (ausgeschaltet oder im Ruhezustand)".into())
+        Err(tx("Die Azoth antwortet nicht (ausgeschaltet oder im Ruhezustand)", "The Azoth is not responding (switched off or asleep)").into())
     }
 }
 

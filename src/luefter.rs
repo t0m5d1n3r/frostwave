@@ -1,5 +1,6 @@
 //! Lian-Li-Funklüfter ohne L-Connect und die Wasserpumpe am Mainboard.
 
+use crate::sprache::{tf, tx};
 use crate::{effekte::Animation, system::*, tinyuz};
 use std::{collections::BTreeMap, sync::atomic::{AtomicI32, Ordering::Relaxed}, thread::sleep, time::{Duration, Instant}};
 
@@ -49,8 +50,8 @@ impl LianLi {
     pub fn neu() -> Ergebnis<LianLi> {
         let klasse = Guid(0x1D4B2365, 0x4749, 0x48EA, [0xB3, 0x8A, 0x7C, 0x6F, 0xDD, 0xDD, 0x7E, 0x26]);
         Ok(LianLi {
-            sender: WinUsb::neu(&klasse, "vid_0416&pid_8040", "Der Lian-Li-Sender")?,
-            empfaenger: WinUsb::neu(&klasse, "vid_0416&pid_8041", "Der Lian-Li-Empfänger")?,
+            sender: WinUsb::neu(&klasse, "vid_0416&pid_8040", tx("Der Lian-Li-Sender", "The Lian Li transmitter"))?,
+            empfaenger: WinUsb::neu(&klasse, "vid_0416&pid_8041", tx("Der Lian-Li-Empfänger", "The Lian Li receiver"))?,
             gruppen: BTreeMap::new(),
             mac: [0; 6],
             kanal: 8,
@@ -70,7 +71,7 @@ impl LianLi {
         frage[..2].copy_from_slice(&[17, self.kanal]);
         let a = self.sender.fragen(&frage, 64)?;
         if a[0] != 17 || a[1..7].iter().all(|&b| b == 0) {
-            return Err("Der Lian-Li-Sender antwortet nicht".into());
+            return Err(tx("Der Lian-Li-Sender antwortet nicht", "The Lian Li transmitter is not responding").into());
         }
         takt.abgleichen(u32::from_be_bytes([a[7], a[8], a[9], a[10]]) as f64 * 0.625);
         self.mac.copy_from_slice(&a[1..7]);
@@ -86,7 +87,7 @@ impl LianLi {
         let mut d = [0u8; 64];
         d[0] = 21;
         self.sender.senden(&d)?;
-        Err("Die Lüfter antworten nicht, der Funkempfänger wird neu gestartet".into())
+        Err(tx("Die Lüfter antworten nicht, der Funkempfänger wird neu gestartet", "The fans are not responding, restarting the wireless receiver").into())
     }
 
     /// Übernimmt die Geräteliste. Ergebnis: War eine unserer Gruppen dabei?
@@ -154,7 +155,7 @@ impl LianLi {
 
         let daten = tinyuz::packen(&a.rgb);
         if daten.len() > MAX_LICHTDATEN {
-            return Err("Die Animation ist zu groß für den Lüfterspeicher".into());
+            return Err(tx("Die Animation ist zu groß für den Lüfterspeicher", "The animation is too large for the fan memory").into());
         }
         let mut kopf = self.paket(32, &mac);
         kopf[14..18].copy_from_slice(&kennung);
@@ -228,7 +229,7 @@ const BANK: u8 = 0x0A;
 impl Pumpe {
     pub fn neu() -> Ergebnis<Pumpe> {
         let p = Pumpe(Bios::neu()?);
-        if p.0.chip_lesen(0, 0x58)? == 0xC1 { Ok(p) } else { Err("Unerwarteter Lüfterchip".into()) }
+        if p.0.chip_lesen(0, 0x58)? == 0xC1 { Ok(p) } else { Err(tx("Unerwarteter Lüfterchip", "Unexpected fan chip").into()) }
     }
 
     pub fn upm(&self) -> Ergebnis<i32> {
@@ -273,6 +274,6 @@ impl Pumpe {
             return Ok(());
         }
         self.0.chip_schreiben(BANK, register, wert)?;
-        if self.0.chip_lesen(BANK, register)? == wert { Ok(()) } else { Err(format!("Der Lüfterchip hat Register A{register:02X} nicht übernommen")) }
+        if self.0.chip_lesen(BANK, register)? == wert { Ok(()) } else { Err(tf!("Der Lüfterchip hat Register A{register:02X} nicht übernommen", "The fan chip did not accept register A{register:02X}")) }
     }
 }

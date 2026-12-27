@@ -67,7 +67,7 @@ Lüfter, Mainboard, RGB-Anschlüsse, RAM und Tastatur zeigen denselben Effekt im
 
 Samt, Stahl, Synthwave, Nordlicht und mehr. Oder du lädst ein eigenes Bild: Frostwave passt Ausschnitt und Farben an und hält die Schrift lesbar.
 
-<p align="center"><img src="bilder/skins.webp" width="100%" alt="Animation: Frostwave wechselt durch seine zehn Skins"></p>
+<p align="center"><img src="bilder/skins-de.webp" width="100%" alt="Animation: Frostwave wechselt durch seine zehn Skins"></p>
 
 ## 📊 Gemessen, nicht versprochen
 
@@ -91,11 +91,13 @@ Auf anderen Mainboards bleibt die Pumpensteuerung aus, denn der Lüfterchip ist 
 
 ## 📦 Installieren
 
-<img align="right" src="bilder/installer.jpg" width="340" alt="Installer von Frostwave">
+<img align="right" src="bilder/installer-de.jpg" width="340" alt="Installer von Frostwave">
 
 1. [**Frostwave-Setup.exe**](https://github.com/t0m5d1n3r/frostwave/releases/latest/download/Frostwave-Setup.exe) herunterladen und starten.
 2. Autostart und Verknüpfungen auswählen, dann auf **Installieren** klicken.
 3. L-Connect, AI Suite und Armoury Crate beenden oder deinstallieren. Sonst steuern zwei Programme dieselben Geräte.
+
+Frostwave spricht Deutsch und Englisch. Es richtet sich nach Windows; umschalten kannst du im Installer oder auf der Seite System.
 
 Entfernen geht über Einstellungen → Apps → Frostwave. Deine Einstellungen kannst du behalten.
 

@@ -1,7 +1,7 @@
 //! Installation und Deinstallation. Beides steckt im Programm selbst: Heißt die Datei „…Setup….exe“, öffnet sie statt
 //! des Programms diesen Installer. So gibt es nur eine Datei, und sie braucht keinen fremden Setup-Baukasten.
 
-use crate::{skins, system::{self, weit, Ereignis}, ui::*, zeichen};
+use crate::{konfig::Konfig, skins, sprache::{self, tf, tx, Sprache}, system::{self, weit, Ereignis}, ui::*, zeichen};
 use std::{cell::RefCell, path::{Path, PathBuf}, sync::mpsc::{channel, Receiver}, time::{Duration, Instant}};
 use windows::{
     core::{w, Interface, BOOL, BSTR, GUID, HSTRING, PCWSTR},
@@ -26,6 +26,8 @@ pub struct Wahl {
     startmenue: bool,
     desktop: bool,
     daten_behalten: bool,
+    /// Nur gesetzt, wenn sie im Installer umgestellt wurde
+    sprache: Option<Sprache>,
 }
 
 // ---- Orte ----
@@ -53,6 +55,18 @@ fn auf_desktop() -> PathBuf {
 fn daten() -> PathBuf {
     ordner(&FOLDERID_ProgramData).join(NAME)
 }
+fn einstellungen() -> PathBuf {
+    daten().join("config.json")
+}
+
+/// Übernimmt die im Installer gewählte Sprache. Unlesbare Einstellungen bleiben, wie sie sind.
+fn sprache_merken(datei: &Path, s: Sprache) {
+    if let Ok(mut k) = Konfig::laden(datei) {
+        k.sprache = s;
+        let _ = datei.parent().map(std::fs::create_dir_all);
+        let _ = k.speichern(datei);
+    }
+}
 
 impl Wahl {
     /// Beim Aktualisieren gilt, was schon eingerichtet ist.
@@ -63,6 +77,7 @@ impl Wahl {
             startmenue: !da || im_startmenue().exists(),
             desktop: da && auf_desktop().exists(),
             daten_behalten: true,
+            sprache: None,
         }
     }
 }
@@ -89,10 +104,11 @@ fn autostart_einrichten() -> windows::core::Result<()> {
     let sicher = |t: String| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     let umgebung = |n: &str| std::env::var(n).unwrap_or_default();
     let ich = sicher(format!("{}\\{}", umgebung("USERDOMAIN"), umgebung("USERNAME")));
+    let beschreibung = tf!("Startet {NAME} bei der Anmeldung.", "Starts {NAME} when you sign in.");
     let xml = format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-<RegistrationInfo><Author>{NAME}</Author><Description>Startet {NAME} bei der Anmeldung.</Description></RegistrationInfo>
+<RegistrationInfo><Author>{NAME}</Author><Description>{beschreibung}</Description></RegistrationInfo>
 <Triggers><LogonTrigger><UserId>{ich}</UserId></LogonTrigger></Triggers>
 <Principals><Principal id="Ich"><UserId>{ich}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
 <Settings><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><Priority>5</Priority></Settings>
@@ -115,7 +131,7 @@ fn verknuepfen(wo: &Path) -> windows::core::Result<()> {
         let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
         l.SetPath(&HSTRING::from(exe().as_path()))?;
         l.SetWorkingDirectory(&HSTRING::from(ziel().as_path()))?;
-        l.SetDescription(w!("Lüfter, Pumpe und Beleuchtung steuern"))?;
+        l.SetDescription(&HSTRING::from(tx("Lüfter, Pumpe und Beleuchtung steuern", "Control fans, pump and lighting")))?;
         l.cast::<IPersistFile>()?.Save(&HSTRING::from(wo), true)
     }
 }
@@ -181,7 +197,7 @@ fn beenden() -> Ergebnis<()> {
                 }
             }
             if !warten(5) {
-                return Err("Das laufende Programm lässt sich nicht beenden. Bitte den PC neu starten und es noch einmal versuchen.".into());
+                return Err(tx("Das laufende Programm lässt sich nicht beenden. Bitte den PC neu starten und es noch einmal versuchen.", "The running app cannot be closed. Please restart the PC and try again.").into());
             }
         }
     }
@@ -198,19 +214,19 @@ fn starten(autostart: bool) {
 
 fn installieren(w: Wahl, melden: &dyn Fn(&str)) -> Ergebnis<()> {
     // Erst alles bereitlegen, dann das laufende Programm anhalten: So sind die Lüfter nur kurz ohne Steuerung.
-    melden("Dateien werden kopiert …");
-    let ich = kontext(std::env::current_exe(), "Eigene Datei")?;
+    melden(tx("Dateien werden kopiert …", "Copying files …"));
+    let ich = kontext(std::env::current_exe(), tx("Eigene Datei", "Setup file"))?;
     let selbst = ich == exe();
     let neu = ziel().join("Frostwave.neu");
     if !selbst {
-        kontext(std::fs::create_dir_all(ziel()), "Programmordner")?;
+        kontext(std::fs::create_dir_all(ziel()), tx("Programmordner", "Program folder"))?;
         // Inhalt statt Datei kopieren, sonst käme die Markierung „aus dem Internet“ mit
-        kontext(std::fs::read(&ich).and_then(|d| std::fs::write(&neu, d)), "Programmdatei")?;
+        kontext(std::fs::read(&ich).and_then(|d| std::fs::write(&neu, d)), tx("Programmdatei", "Program file"))?;
     }
-    melden("Laufende Version wird beendet …");
+    melden(tx("Laufende Version wird beendet …", "Closing the running version …"));
     beenden()?;
     let rest = || -> Ergebnis<()> {
-        melden("Frostwave wird eingerichtet …");
+        melden(tx("Frostwave wird eingerichtet …", "Setting up Frostwave …"));
         if !selbst {
             // Virenscanner halten eine frische Datei manchmal noch kurz fest
             let mut e = std::fs::rename(&neu, exe());
@@ -221,25 +237,28 @@ fn installieren(w: Wahl, melden: &dyn Fn(&str)) -> Ergebnis<()> {
                 std::thread::sleep(Duration::from_millis(250));
                 e = std::fs::rename(&neu, exe());
             }
-            kontext(e, "Programmdatei")?;
+            kontext(e, tx("Programmdatei", "Program file"))?;
+        }
+        if let Some(s) = w.sprache {
+            sprache_merken(&einstellungen(), s);
         }
         if w.autostart {
-            kontext(autostart_einrichten(), "Autostart")?;
+            kontext(autostart_einrichten(), tx("Autostart", "Autostart"))?;
         } else {
             aufgabe_loeschen();
         }
         for (an, wo) in [(w.startmenue, im_startmenue()), (w.desktop, auf_desktop())] {
             if an {
-                kontext(verknuepfen(&wo), "Verknüpfung")?;
+                kontext(verknuepfen(&wo), tx("Verknüpfung", "Shortcut"))?;
             } else {
                 let _ = std::fs::remove_file(&wo);
             }
         }
-        kontext(anmelden(), "Eintrag in den Apps")
+        kontext(anmelden(), tx("Eintrag in den Apps", "Entry in Apps"))
     };
     let e = rest();
     // Auch nach einem Fehler soll wieder etwas die Lüfter steuern
-    melden("Frostwave wird gestartet …");
+    melden(tx("Frostwave wird gestartet …", "Starting Frostwave …"));
     if exe().exists() {
         starten(w.autostart && e.is_ok());
     }
@@ -247,15 +266,15 @@ fn installieren(w: Wahl, melden: &dyn Fn(&str)) -> Ergebnis<()> {
 }
 
 fn entfernen(w: Wahl, melden: &dyn Fn(&str)) -> Ergebnis<()> {
-    melden("Frostwave wird beendet …");
+    melden(tx("Frostwave wird beendet …", "Closing Frostwave …"));
     beenden()?;
-    melden("Frostwave wird entfernt …");
+    melden(tx("Frostwave wird entfernt …", "Removing Frostwave …"));
     aufgabe_loeschen();
     let _ = std::fs::remove_file(im_startmenue());
     let _ = std::fs::remove_file(auf_desktop());
     let _ = unsafe { RegDeleteTreeW(HKEY_LOCAL_MACHINE, &HSTRING::from(SCHLUESSEL)) };
     if !w.daten_behalten && daten().exists() {
-        kontext(std::fs::remove_dir_all(daten()), "Einstellungen löschen")?;
+        kontext(std::fs::remove_dir_all(daten()), tx("Einstellungen löschen", "Delete settings"))?;
     }
     Ok(())
 }
@@ -305,13 +324,13 @@ impl Ansicht {
     /// Für Bilder der einzelnen Zustände, ohne dass etwas installiert wird.
     pub fn muster(n: usize) -> Ansicht {
         let mut a = Ansicht::neu(n >= 4);
-        a.wahl = Wahl { autostart: true, startmenue: true, desktop: false, daten_behalten: true };
+        a.wahl = Wahl { autostart: true, startmenue: true, desktop: false, daten_behalten: true, sprache: None };
         a.neuer = false;
         a.stand = match n % 4 {
             0 => Stand::Frage,
-            1 => Stand::Arbeit("Frostwave wird eingerichtet …".into()),
+            1 => Stand::Arbeit(tx("Frostwave wird eingerichtet …", "Setting up Frostwave …").into()),
             2 => Stand::Fertig,
-            _ => Stand::Fehler("Programmdatei: Zugriff verweigert (os error 5)".into()),
+            _ => Stand::Fehler(tx("Programmdatei: Zugriff verweigert (os error 5)", "Program file: Access denied (os error 5)").into()),
         };
         a
     }
@@ -333,27 +352,35 @@ impl Ansicht {
             ui.z.bild(logo, r(36.0, 32.0, 96.0, 96.0));
         }
         ui.titel(NAME, r(152.0, 38.0, 420.0, 50.0), 38.0, s.text);
-        let zeile = if self.weg { "Deinstallation".into() } else { format!("Lüfter, Pumpe und Licht in einem Programm  ·  {}", env!("CARGO_PKG_VERSION")) };
+        let zeile = if self.weg { tx("Deinstallation", "Uninstall").into() } else { tf!("Lüfter, Pumpe und Licht in einem Programm  ·  {}", "Fans, pump and lights in one app  ·  {}", env!("CARGO_PKG_VERSION")) };
         ui.leise(&zeile, r(153.0, 90.0, 430.0, 24.0), 14.0, Lage::Links);
+
+        if matches!(self.stand, Stand::Frage) {
+            if let Some(n) = ui.auswahl("sprache", r(BREITE - 36.0 - 92.0, 38.0, 98.0, 32.0), &["DE", "EN"], sprache::englisch() as usize) {
+                let neu = [Sprache::Deutsch, Sprache::Englisch][n];
+                sprache::setzen(neu);
+                (self.wahl.sprache, ui.nochmal) = (Some(neu), true);
+            }
+        }
 
         let a = r(36.0, 154.0, BREITE - 72.0, 210.0);
         ui.karte(a);
         let zeile = |n: usize| r(a.x + 24.0, a.y + 18.0 + n as f32 * 44.0, a.b - 48.0, 36.0);
         match &self.stand {
             Stand::Frage if self.weg => {
-                ui.fett("Frostwave von diesem PC entfernen?", zeile(0), 16.0, Lage::Links);
-                ui.absatz("Lüfter, Pumpe und Beleuchtung laufen danach wieder mit den Einstellungen von Mainboard und Geräten.", r(a.x + 24.0, a.y + 58.0, a.b - 48.0, 60.0), 14.0);
-                ui.schalter(id("daten", 0), zeile(3), "Meine Einstellungen behalten", &mut self.wahl.daten_behalten);
+                ui.fett(tx("Frostwave von diesem PC entfernen?", "Remove Frostwave from this PC?"), zeile(0), 16.0, Lage::Links);
+                ui.absatz(tx("Lüfter, Pumpe und Beleuchtung laufen danach wieder mit den Einstellungen von Mainboard und Geräten.", "Fans, pump and lighting will then use the settings of the motherboard and devices again."), r(a.x + 24.0, a.y + 58.0, a.b - 48.0, 60.0), 14.0);
+                ui.schalter(id("daten", 0), zeile(3), tx("Meine Einstellungen behalten", "Keep my settings"), &mut self.wahl.daten_behalten);
             }
             Stand::Frage => {
-                ui.schalter(id("wahl", 0), zeile(0), "Bei der Anmeldung starten (empfohlen)", &mut self.wahl.autostart);
-                ui.schalter(id("wahl", 1), zeile(1), "Eintrag im Startmenü", &mut self.wahl.startmenue);
-                ui.schalter(id("wahl", 2), zeile(2), "Verknüpfung auf dem Desktop", &mut self.wahl.desktop);
+                ui.schalter(id("wahl", 0), zeile(0), tx("Bei der Anmeldung starten (empfohlen)", "Start when I sign in (recommended)"), &mut self.wahl.autostart);
+                ui.schalter(id("wahl", 1), zeile(1), tx("Eintrag im Startmenü", "Start menu entry"), &mut self.wahl.startmenue);
+                ui.schalter(id("wahl", 2), zeile(2), tx("Verknüpfung auf dem Desktop", "Desktop shortcut"), &mut self.wahl.desktop);
                 let passt = self.mainboard.as_deref() == Some(system::MAINBOARD);
                 let text = match &self.mainboard {
-                    _ if passt => "Mainboard erkannt: ROG Crosshair VIII Dark Hero".into(),
-                    Some(m) => format!("{m}: Die Pumpe wird hier nicht gesteuert."),
-                    None => "Mainboard nicht erkannt: Die Pumpe wird hier nicht gesteuert.".into(),
+                    _ if passt => tx("Mainboard erkannt: ROG Crosshair VIII Dark Hero", "Motherboard detected: ROG Crosshair VIII Dark Hero").into(),
+                    Some(m) => tf!("{m}: Die Pumpe wird hier nicht gesteuert.", "{m}: The pump is not controlled here."),
+                    None => tx("Mainboard nicht erkannt: Die Pumpe wird hier nicht gesteuert.", "Motherboard not detected: The pump is not controlled here.").into(),
                 };
                 let y = zeile(3);
                 ui.symbol(if passt { '\u{E73E}' } else { '\u{E7BA}' }, r(y.x, y.y, 22.0, y.h), 15.0, s.akzent);
@@ -365,12 +392,12 @@ impl Ansicht {
             }
             Stand::Fertig => {
                 ui.symbol('\u{E930}', r(a.x, a.y + 34.0, a.b, 48.0), 38.0, s.akzent);
-                ui.fett(if self.weg { "Frostwave ist entfernt." } else { "Fertig. Frostwave läuft." }, r(a.x, a.y + 98.0, a.b, 30.0), 18.0, Lage::Mitte);
-                let text = if self.weg { "Danke fürs Ausprobieren." } else { "Du findest es als Symbol neben der Uhr." };
+                ui.fett(if self.weg { tx("Frostwave ist entfernt.", "Frostwave has been removed.") } else { tx("Fertig. Frostwave läuft.", "Done. Frostwave is running.") }, r(a.x, a.y + 98.0, a.b, 30.0), 18.0, Lage::Mitte);
+                let text = if self.weg { tx("Danke fürs Ausprobieren.", "Thanks for trying it out.") } else { tx("Du findest es als Symbol neben der Uhr.", "You will find its icon next to the clock.") };
                 ui.leise(text, r(a.x, a.y + 132.0, a.b, 26.0), 14.0, Lage::Mitte);
             }
             Stand::Fehler(text) => {
-                ui.fett("Das hat nicht geklappt", zeile(0), 16.0, Lage::Links);
+                ui.fett(tx("Das hat nicht geklappt", "That did not work"), zeile(0), 16.0, Lage::Links);
                 ui.absatz(text, r(a.x + 24.0, a.y + 58.0, a.b - 48.0, 120.0), 14.0);
             }
         }
@@ -379,19 +406,19 @@ impl Ansicht {
         let links = r(rechts.x - 142.0, 396.0, 130.0, 42.0);
         match &self.stand {
             Stand::Frage | Stand::Fehler(_) => {
-                self.zu |= ui.knopf(id("zu", 0), links, "Abbrechen", false);
+                self.zu |= ui.knopf(id("zu", 0), links, tx("Abbrechen", "Cancel"), false);
                 let text = match (&self.stand, self.weg, self.neuer) {
-                    (Stand::Fehler(_), ..) => "Noch einmal versuchen",
-                    (_, true, _) => "Entfernen",
-                    (_, _, true) => "Aktualisieren",
-                    _ => "Installieren",
+                    (Stand::Fehler(_), ..) => tx("Noch einmal versuchen", "Try again"),
+                    (_, true, _) => tx("Entfernen", "Remove"),
+                    (_, _, true) => tx("Aktualisieren", "Update"),
+                    _ => tx("Installieren", "Install"),
                 };
                 self.los |= ui.knopf(id("los", 0), rechts, text, true);
             }
-            Stand::Fertig if self.weg => self.zu |= ui.knopf(id("zu", 0), rechts, "Schließen", true),
+            Stand::Fertig if self.weg => self.zu |= ui.knopf(id("zu", 0), rechts, tx("Schließen", "Close"), true),
             Stand::Fertig => {
-                self.zu |= ui.knopf(id("zu", 0), links, "Schließen", false);
-                self.oeffnen |= ui.knopf(id("auf", 0), rechts, "Frostwave öffnen", true);
+                self.zu |= ui.knopf(id("zu", 0), links, tx("Schließen", "Close"), false);
+                self.oeffnen |= ui.knopf(id("auf", 0), rechts, tx("Frostwave öffnen", "Open Frostwave"), true);
             }
             Stand::Arbeit(_) => {}
         }
@@ -462,7 +489,7 @@ impl Fenster {
     fn arbeiten(&mut self) {
         let (sender, post) = channel();
         self.post = Some(post);
-        self.ansicht.stand = Stand::Arbeit("Einen Moment …".into());
+        self.ansicht.stand = Stand::Arbeit(tx("Einen Moment …", "One moment …").into());
         let (h, weg, wahl) = (self.hwnd.0 as isize, self.ansicht.weg, self.ansicht.wahl);
         std::thread::spawn(move || {
             let senden = |n| {
@@ -565,6 +592,7 @@ unsafe extern "system" fn fenster_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
 
 /// Installer oder Deinstaller. `still` = ohne Fenster, mit den üblichen Einstellungen.
 pub fn ausfuehren(weg: bool, still: bool) {
+    sprache::setzen(Konfig::laden(&einstellungen()).map_or(Sprache::Automatisch, |k| k.sprache));
     let fertig = if still {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let e = erledigen(weg, Wahl::neu(), &|_| {});
@@ -599,8 +627,8 @@ unsafe fn fenster_zeigen(weg: bool) -> windows::core::Result<()> {
     let mut a = RECT { left: 0, top: 0, right: (BREITE * dpi as f32 / 96.0) as i32, bottom: (HOEHE * dpi as f32 / 96.0) as i32 };
     let _ = AdjustWindowRectExForDpi(&mut a, stil, false, WINDOW_EX_STYLE(0), dpi);
     let (b, h) = (a.right - a.left, a.bottom - a.top);
-    let titel = if weg { w!("Frostwave entfernen") } else { w!("Frostwave Setup") };
-    let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), klasse, titel, stil, (i.rcWork.left + i.rcWork.right - b) / 2, (i.rcWork.top + i.rcWork.bottom - h) / 2, b, h, None, None, Some(modul), None)?;
+    let titel = HSTRING::from(if weg { tx("Frostwave entfernen", "Remove Frostwave") } else { "Frostwave Setup" });
+    let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), klasse, &titel, stil, (i.rcWork.left + i.rcWork.right - b) / 2, (i.rcWork.top + i.rcWork.bottom - h) / 2, b, h, None, None, Some(modul), None)?;
     let skin = skins::skin(skins::SETUP);
     let (dunkel, rahmen) = (BOOL::from(true), COLORREF(skin.rahmen >> 16 & 0xFF | skin.rahmen & 0xFF00 | (skin.rahmen & 0xFF) << 16));
     let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, (&dunkel as *const BOOL).cast(), 4);
@@ -619,4 +647,26 @@ unsafe fn fenster_zeigen(weg: bool) -> windows::core::Result<()> {
         DispatchMessageW(&m);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sprache_aendert_sonst_nichts() {
+        let ordner = std::env::temp_dir().join(format!("frostwave-sprache-{}", std::process::id()));
+        let datei = ordner.join("config.json");
+        sprache_merken(&datei, Sprache::Englisch); // Neuinstallation: noch keine Datei da
+        let mut k = Konfig::laden(&datei).unwrap();
+        assert_eq!(k, Konfig { sprache: Sprache::Englisch, ..Default::default() });
+        k.pumpe_prozent = 25;
+        k.speichern(&datei).unwrap();
+        sprache_merken(&datei, Sprache::Deutsch);
+        assert_eq!(Konfig::laden(&datei).unwrap(), Konfig { sprache: Sprache::Deutsch, ..k });
+        std::fs::write(&datei, "kaputt").unwrap();
+        sprache_merken(&datei, Sprache::Englisch);
+        assert_eq!(std::fs::read_to_string(&datei).unwrap(), "kaputt");
+        std::fs::remove_dir_all(ordner).unwrap();
+    }
 }

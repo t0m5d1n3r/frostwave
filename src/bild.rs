@@ -1,5 +1,6 @@
 //! Eigenes Bild als Skin: einlesen, passend zuschneiden oder auffüllen und die Farben der Oberfläche daraus ableiten.
 
+use crate::sprache::tf;
 use crate::effekte::Farbe;
 use std::path::Path;
 use windows::{
@@ -105,7 +106,7 @@ pub fn importieren(quelle: &Path, ziel: &Path) -> std::result::Result<Befund, St
         let (aktiv, akzent, hell) = farben(&p);
         Ok(Befund { breite: b as u32, hoehe: h as u32, aktiv, akzent, hell })
     })
-    .map_err(|e| format!("Das Bild lässt sich nicht lesen: {}", e.message()))
+    .map_err(|e| tf!("Das Bild lässt sich nicht lesen: {}", "The picture cannot be read: {}", e.message()))
 }
 
 unsafe fn jpeg_schreiben(wic: &IWICImagingFactory, ziel: &Path, p: &[u32], b: u32, h: u32) -> Result<()> {

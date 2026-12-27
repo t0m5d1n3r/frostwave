@@ -1,6 +1,7 @@
 //! Hält Lüfter, Pumpe und Beleuchtung auf den Sollwerten. Je ein Thread für Lüfter und Pumpe, Mainboard-LEDs,
 //! RAM und Tastatur; jedes Gerät wird nur von genau einem davon angesprochen.
 
+use crate::sprache::{self, tf, tx};
 use crate::{drossel::Drosselschutz, effekte::{self, Animation}, konfig::*, luefter::*, ram::{self, RamLicht}, spiele::Spielerkennung, system::*, usblicht::{Aura, Tastatur, SPALTEN}};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
@@ -129,6 +130,7 @@ impl Kern {
     pub fn neu(ordner: PathBuf) -> Arc<Kern> {
         let geladen = Konfig::laden(&ordner.join("config.json"));
         let k = geladen.clone().unwrap_or_default();
+        sprache::setzen(k.sprache);
         let kern = Arc::new(Kern {
             stand: Mutex::new(Arc::new(Stand { w: k.wirksam(!k.licht_an), k, nr: 0 })),
             ordner,
@@ -151,7 +153,7 @@ impl Kern {
         if let Err(e) = geladen {
             // Die unlesbare Datei aufheben, statt sie beim nächsten Speichern zu überschreiben
             let _ = fs::copy(kern.ordner.join("config.json"), kern.ordner.join("config-unlesbar.json"));
-            kern.log(&format!("FEHLER Einstellungen nicht lesbar, es gelten die Vorgaben: {e}"));
+            kern.log(&tf!("FEHLER Einstellungen nicht lesbar, es gelten die Vorgaben: {e}", "ERROR Settings unreadable, using defaults: {e}"));
         }
         kern
     }
@@ -186,7 +188,7 @@ impl Kern {
     }
 
     pub fn speichern(&self) -> Ergebnis<()> {
-        self.stand().k.speichern(&self.ordner.join("config.json")).map_err(|e| format!("Die Einstellungen ließen sich nicht speichern: {e}"))
+        self.stand().k.speichern(&self.ordner.join("config.json")).map_err(|e| tf!("Die Einstellungen ließen sich nicht speichern: {e}", "The settings could not be saved: {e}"))
     }
 
     fn anwenden(&self, neu: Option<Konfig>) {
@@ -221,7 +223,7 @@ impl Kern {
     }
 
     pub fn start(self: &Arc<Kern>) -> Vec<JoinHandle<()>> {
-        self.log(concat!("Gestartet (Version ", env!("CARGO_PKG_VERSION"), ")"));
+        self.log(&tf!("Gestartet (Version {})", "Started (version {})", env!("CARGO_PKG_VERSION")));
         self.herstellerprogramme_suchen();
         self.anwenden(None);
         let faden = |name: &str, f: fn(Arc<Kern>)| {
@@ -235,7 +237,7 @@ impl Kern {
     pub fn stopp(&self, faeden: Vec<JoinHandle<()>>) {
         self.ende.setzen();
         faeden.into_iter().for_each(|f| drop(f.join()));
-        self.log("Beendet");
+        self.log(tx("Beendet", "Stopped"));
     }
 
     fn herstellerprogramme_suchen(&self) {
@@ -258,21 +260,21 @@ impl Kern {
             return false;
         }
         let ergebnis = if self.herstellerprogramme.load(Relaxed) & konflikt != 0 {
-            Err(format!("wartet, solange {} läuft", ["L-Connect", "die ASUS-Lüftersteuerung", "", "der ASUS-Lichtdienst"][konflikt as usize - 1]))
+            Err(tf!("wartet, solange {} läuft", "waiting while {} is running", ["L-Connect", tx("die ASUS-Lüftersteuerung", "the ASUS fan control"), "", tx("der ASUS-Lichtdienst", "the ASUS lighting service")][konflikt as usize - 1]))
         } else {
             aufgabe()
         };
         let Err(e) = ergebnis else {
             v.0 = None;
             if self.status.lock().unwrap().hinweise.remove(wer).is_some() {
-                self.log(&format!("{wer}: wieder in Ordnung"));
+                self.log(&tf!("{}: wieder in Ordnung", "{}: working again", sprache::name(wer)));
             }
             return true;
         };
         v.0 = Some(Instant::now() + Duration::from_secs(5));
         let alt = self.status.lock().unwrap().hinweise.insert(wer, e.clone());
         if alt.as_ref() != Some(&e) {
-            self.log(&format!("{} {wer}: {e}", if e.starts_with("wartet") { "Hinweis" } else { "FEHLER" }));
+            self.log(&format!("{} {}: {e}", if e.starts_with(tx("wartet", "waiting")) { tx("Hinweis", "Note") } else { tx("FEHLER", "ERROR") }, sprache::name(wer)));
         }
         false
     }
@@ -333,7 +335,7 @@ impl Kern {
                     if let Some((seit, bilder)) = &mut gezaehlt {
                         *bilder += 1;
                         if *bilder == 100 {
-                            self.log(&format!("{wer}: {:.0} Bilder je Sekunde", 99.0 / seit.elapsed().as_secs_f64()));
+                            self.log(&tf!("{}: {:.0} Bilder je Sekunde", "{}: {:.0} frames per second", sprache::name(wer), 99.0 / seit.elapsed().as_secs_f64()));
                             gezaehlt = None;
                         }
                     }
@@ -432,12 +434,12 @@ impl Regelung {
             self.spiel_gesehen = Instant::now();
             if self.spiel.as_ref() != Some(&gefunden) {
                 let w = soll(k, Some(&gefunden));
-                let text = if w.normal { "das Profil Manuell bleibt".into() } else { format!("{} U/min, Pumpe {} %", w.upm, w.pumpe) };
-                self.k.log(&format!("Spiel erkannt: {gefunden} -> {text}"));
+                let text = if w.normal { tx("das Profil Manuell bleibt", "the Manual profile stays").into() } else { tf!("{} U/min, Pumpe {} %", "{} rpm, pump {} %", w.upm, w.pumpe) };
+                self.k.log(&tf!("Spiel erkannt: {gefunden} -> {text}", "Game detected: {gefunden} -> {text}"));
             }
             self.spiel = Some(gefunden);
         } else if self.spiel.is_some() && self.spiel_gesehen.elapsed() >= Duration::from_secs(k.wartezeit_nach_spielende_sekunden.max(0) as u64) {
-            self.k.log(&format!("Spiel beendet: {} -> normale Werte", self.spiel.take().unwrap_or_default()));
+            self.k.log(&tf!("Spiel beendet: {} -> normale Werte", "Game closed: {} -> normal values", self.spiel.take().unwrap_or_default()));
         }
         self.k.im_spiel.store(self.spiel.is_some(), Relaxed);
     }
@@ -468,7 +470,7 @@ impl Regelung {
         }
         let ziel = if self.schutz { 100 } else { self.drossel.anheben(soll(k, self.spiel.as_deref()).pumpe.max(self.kurve_pumpe), 100) }.clamp(self.pumpe_mindest, 100);
         if self.pumpe.as_ref().unwrap().setzen(ziel)? {
-            self.k.log(&format!("Pumpe: {ziel} % gesetzt"));
+            self.k.log(&tf!("Pumpe: {ziel} % gesetzt", "Pump: set to {ziel} %"));
         }
         self.pumpe_gesetzt = ziel;
         Ok(())
@@ -483,11 +485,11 @@ impl Regelung {
         } else if let Some(t) = self.cpu {
             self.drossel.schritt(t, k.drosselschutz_temperatur, k.drosselschutz_minuten, dt);
             if self.drossel.anteil == 1.0 && vorher < 1.0 {
-                self.k.melden(&format!("Drosselschutz: Der Prozessor hat {t} °C erreicht. Lüfter und Pumpe laufen mindestens {:.0} Minuten auf voller Leistung.", self.drossel.rest / 60.0));
+                self.k.melden(&tf!("Drosselschutz: Der Prozessor hat {t} °C erreicht. Lüfter und Pumpe laufen mindestens {:.0} Minuten auf voller Leistung.", "Throttle guard: The processor has reached {t} °C. Fans and pump run at full power for at least {:.0} minutes.", self.drossel.rest / 60.0));
             } else if self.drossel.anteil == 0.75 && vorher == 1.0 {
-                self.k.log("Drosselschutz: Der Prozessor ist abgekühlt, die Kühlung geht in Stufen zurück");
+                self.k.log(tx("Drosselschutz: Der Prozessor ist abgekühlt, die Kühlung geht in Stufen zurück", "Throttle guard: The processor has cooled down, cooling is stepping back"));
             } else if self.drossel.anteil == 0.0 && vorher > 0.0 {
-                self.k.log("Drosselschutz beendet");
+                self.k.log(tx("Drosselschutz beendet", "Throttle guard finished"));
             }
         }
 
@@ -499,10 +501,10 @@ impl Regelung {
             self.schutz = true;
             // Danach nicht wieder auf denselben zu kleinen Wert zurück, sonst ginge es ständig hin und her
             self.pumpe_mindest = (self.pumpe_gesetzt + 5).clamp(MIN_PUMPE, 100);
-            self.k.melden(&format!("Pumpenschutz: Bei {} % dreht sich die Wasserpumpe nicht ({} U/min). Sie läuft jetzt kurz mit voller Leistung an und bekommt danach mindestens {} %.", self.pumpe_gesetzt, self.pumpe_upm.unwrap_or(0), self.pumpe_mindest));
+            self.k.melden(&tf!("Pumpenschutz: Bei {} % dreht sich die Wasserpumpe nicht ({} U/min). Sie läuft jetzt kurz mit voller Leistung an und bekommt danach mindestens {} %.", "Pump protection: At {} % the water pump does not turn ({} rpm). It now starts briefly at full power and then gets at least {} %.", self.pumpe_gesetzt, self.pumpe_upm.unwrap_or(0), self.pumpe_mindest));
         } else if self.schutz && (!k.schutz_aktiv || self.steht == 0) {
             self.schutz = false;
-            self.k.melden("Schutz beendet: Die Wasserpumpe läuft wieder.");
+            self.k.melden(tx("Schutz beendet: Die Wasserpumpe läuft wieder.", "Protection finished: The water pump is running again."));
         }
     }
 
@@ -551,7 +553,7 @@ impl Regelung {
                 l.speichern()?;
                 let _ = fs::write(datei, &werte);
                 self.gespeichert = Some(werte);
-                self.k.log("Lüfter: Einstellungen übertragen und im Lüfter gespeichert");
+                self.k.log(tx("Lüfter: Einstellungen übertragen und im Lüfter gespeichert", "Fans: settings transferred and stored in the fans"));
             }
         }
         Ok(fertig)
@@ -570,7 +572,7 @@ fn board_schleife(k: Arc<Kern>) {
             }
             let a: &mut Aura = aura.as_mut().unwrap();
             if !gemeldet {
-                k.log(&format!("Mainboard-LEDs: {}", a.aufbau()));
+                k.log(&tf!("Mainboard-LEDs: {}", "Motherboard LEDs: {}", a.aufbau()));
                 gemeldet = true;
             }
             k.einmalig("mainboard", &(&s.w.mainboard, &s.w.rgb, &s.w.argb), |neu| if neu { a.eigenbetrieb(&s.w, true) } else { Ok(()) })?;
@@ -592,7 +594,7 @@ fn board_abspielen(k: &Kern, s: &Stand, a: &mut Aura) -> Ergebnis<()> {
     let neustart = k.neustarts.load(Relaxed);
     while k.nr.load(Relaxed) == s.nr && k.herstellerprogramme.load(Relaxed) & ASUS_LICHT == 0 {
         if k.neustarts.load(Relaxed) != neustart {
-            return Err("wartet nach dem Energiesparmodus auf den Controller".into());
+            return Err(tx("wartet nach dem Energiesparmodus auf den Controller", "waiting for the controller after sleep mode").into());
         }
         let warten = a.abspielen(&k.takt, s.w.versatz_ms as f64)?;
         if wecker.warten(&k.ende, (warten * 1000.0) as u64) {
@@ -619,7 +621,7 @@ fn ram_schleife(k: Arc<Kern>) {
             if !s.w.synchron {
                 r.setzen(&s.w.ram)?;
             }
-            k.log(&format!("RAM-LEDs: {} Module auf {} gesetzt{}", r.anzahl(), s.w.ram.effekt, if s.w.synchron { " (synchron)" } else { "" }));
+            k.log(&tf!("RAM-LEDs: {} Module auf {} gesetzt{}", "Memory LEDs: {} modules set to {}{}", r.anzahl(), sprache::name(&s.w.ram.effekt), if s.w.synchron { tx(" (synchron)", " (synced)") } else { "" }));
             Ok(())
         }) && k.versuchen("RAM-LEDs", ASUS_LICHT, &mut v, || {
             let r = ram.as_mut().unwrap();
@@ -651,7 +653,7 @@ fn tastatur_schleife(k: Arc<Kern>) {
             let t: &mut Tastatur = tastatur.as_mut().unwrap();
             // Auch im Synchronmodus einmal den ähnlichsten eigenen Effekt ablegen, für die Zeit ohne Programm
             k.einmalig("tastatur", &s.w.tastatur, |neu| if neu || !s.w.synchron { t.setzen(&s.w.tastatur, neu) } else { Ok(()) })?;
-            k.log(&format!("Tastatur: {} gesetzt{}", s.w.tastatur.effekt, if s.w.synchron { " (synchron)" } else { "" }));
+            k.log(&tf!("Tastatur: {} gesetzt{}", "Keyboard: set to {}{}", sprache::name(&s.w.tastatur.effekt), if s.w.synchron { tx(" (synchron)", " (synced)") } else { "" }));
             Ok(())
         }) && k.versuchen("Tastatur", ASUS_LICHT, &mut v, || {
             let t = tastatur.as_mut().unwrap();

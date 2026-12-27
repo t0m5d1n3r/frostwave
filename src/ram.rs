@@ -1,5 +1,6 @@
 //! G.Skill-RGB-Module mit ENE-Controller am SMBus des AMD-Chipsatzes.
 
+use crate::sprache::{tf, tx};
 use crate::{effekte::{aehnlich, dimmen, ge, Farbe, GeraeteEffekt}, konfig::Licht, system::*};
 use std::{cell::Cell, thread::sleep, time::{Duration, Instant}};
 
@@ -61,11 +62,11 @@ impl Smbus {
 
     /// Führt mehrere Übertragungen am Stück aus, ohne dass ein anderes Programm dazwischenkommt.
     fn exklusiv<T>(&self, arbeit: impl FnOnce() -> Ergebnis<T>) -> Ergebnis<T> {
-        let _gesperrt = self.sperre.nehmen(3000).ok_or("Der SMBus ist durch ein anderes Programm belegt")?;
+        let _gesperrt = self.sperre.nehmen(3000).ok_or(tx("Der SMBus ist durch ein anderes Programm belegt", "The SMBus is in use by another program"))?;
         self.adresse.set(None);
         let s = self.ein(STATUS)?;
         if s == 0xFF {
-            return Err("Der SMBus-Controller antwortet nicht".into());
+            return Err(tx("Der SMBus-Controller antwortet nicht", "The SMBus controller is not responding").into());
         }
         // Der Chipsatz selbst benutzt den Bus auch; er gibt ihn über dieses Register frei
         let mut b = self.ein(BELEGUNG)?;
@@ -76,7 +77,7 @@ impl Smbus {
                 break;
             }
             if i == 20 {
-                return Err("Der Chipsatz gibt den SMBus nicht frei".into());
+                return Err(tx("Der Chipsatz gibt den SMBus nicht frei", "The chipset does not release the SMBus").into());
             }
             sleep(Duration::from_millis(2));
         }
@@ -90,7 +91,7 @@ impl Smbus {
         if s != 0 {
             self.aus(STATUS, s)?;
             if self.ein(STATUS)? != 0 {
-                return Err("Der SMBus ist beschäftigt".into());
+                return Err(tx("Der SMBus ist beschäftigt", "The SMBus is busy").into());
             }
         }
         Ok(())
@@ -101,7 +102,7 @@ impl Smbus {
         // Geschrieben wird ausschließlich an die Adressen der LED-Controller. Unter anderen Adressen liegen
         // die Speicherdaten (SPD) der RAM-Module, die niemals verändert werden dürfen.
         if !lesen && !led_adresse(geraet) {
-            return Err("Schreibzugriff auf diese SMBus-Adresse ist gesperrt".into());
+            return Err(tx("Schreibzugriff auf diese SMBus-Adresse ist gesperrt", "Writing to this SMBus address is blocked").into());
         }
         let ziel = geraet << 1 | lesen as u8;
         if self.adresse.get() != Some(ziel) {
@@ -139,7 +140,7 @@ impl Smbus {
                 break s;
             }
             if zeit.elapsed() > Duration::from_millis(500) {
-                return Err("Zeitüberschreitung am SMBus".into());
+                return Err(tx("Zeitüberschreitung am SMBus", "SMBus timeout").into());
             }
             self.wecker.pause(100);
         };
@@ -155,7 +156,7 @@ impl Smbus {
         self.uebertragen(geraet, true, Art::Byte, befehl, &[])
     }
     fn schreiben(&self, geraet: u8, art: Art, befehl: u8, daten: &[u8]) -> Ergebnis<()> {
-        self.uebertragen(geraet, false, art, befehl, daten)?.map(|_| ()).ok_or_else(|| format!("RAM-Modul 0x{geraet:02X} hat nicht geantwortet"))
+        self.uebertragen(geraet, false, art, befehl, daten)?.map(|_| ()).ok_or_else(|| tf!("RAM-Modul 0x{geraet:02X} hat nicht geantwortet", "Memory module 0x{geraet:02X} did not respond"))
     }
 }
 
@@ -196,7 +197,7 @@ impl RamLicht {
             r.adressen_verteilen()?;
             r.erkennen()
         })?;
-        if r.module.is_empty() { Err("Kein RGB-RAM gefunden".into()) } else { Ok(r) }
+        if r.module.is_empty() { Err(tx("Kein RGB-RAM gefunden", "No RGB memory found").into()) } else { Ok(r) }
     }
 
     pub fn anzahl(&self) -> usize {
@@ -216,7 +217,7 @@ impl RamLicht {
             let farbregister = match name.trim_end_matches(['\0', ' ']) {
                 "AUDA0-E6K5-0101" => 0x8160,
                 "DIMM_LED-0102" | "DIMM_LED-0103" => 0x8010,
-                n => return Err(format!("Unbekannter RAM-Controller „{n}“")),
+                n => return Err(tf!("Unbekannter RAM-Controller „{n}“", "Unknown memory controller “{n}”")),
             };
             let leds = self.lesen(adresse, 0x1C02)? as usize;
             if (1..=10).contains(&leds) {
@@ -269,7 +270,7 @@ impl RamLicht {
     }
     fn lesen(&self, adresse: u8, register: u16) -> Ergebnis<u8> {
         self.zeiger(adresse, register)?;
-        self.bus.lesen(adresse, 0x81)?.ok_or_else(|| format!("RAM-Modul 0x{adresse:02X} antwortet nicht"))
+        self.bus.lesen(adresse, 0x81)?.ok_or_else(|| tf!("RAM-Modul 0x{adresse:02X} antwortet nicht", "Memory module 0x{adresse:02X} is not responding"))
     }
     fn schreiben(&self, adresse: u8, register: u16, wert: u8) -> Ergebnis<()> {
         self.zeiger(adresse, register)?;

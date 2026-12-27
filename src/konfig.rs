@@ -1,6 +1,6 @@
 //! Einstellungen. Das Dateiformat ist zur ersten Version des Programms kompatibel.
 
-use crate::luefter::MIN_PUMPE;
+use crate::{luefter::MIN_PUMPE, sprache::Sprache};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, io, path::Path};
 
@@ -83,6 +83,7 @@ pub struct Konfig {
     /// Nur noch aus alten Dateien: false entspricht dem Profil Manuell.
     #[serde(skip_serializing)]
     pub automatik: Option<bool>,
+    pub sprache: Sprache,
     pub profil: Profil,
     pub skin: usize,
     /// Größe des eigenen Bildes, (0, 0) = keins
@@ -139,6 +140,7 @@ impl Default for Konfig {
     fn default() -> Self {
         Konfig {
             automatik: None,
+            sprache: Sprache::Automatisch,
             profil: Profil::Automatik,
             skin: 0,
             bild_groesse: (0, 0),

@@ -1,5 +1,6 @@
 //! Dünne Schicht über den benötigten Windows-Funktionen: Geräte, Warten, Uhr, Prozesse, BIOS-Zugriff.
 
+use crate::sprache::{tf, tx};
 use std::{ffi::c_void, io, ptr::null, ptr::null_mut, sync::atomic::{AtomicU64, Ordering}, time::Instant};
 
 pub type Ergebnis<T> = Result<T, String>;
@@ -249,8 +250,8 @@ pub struct Hid {
 }
 impl Hid {
     pub fn neu(teil: &str, bezeichnung: &str) -> Ergebnis<Hid> {
-        let pfad = geraet_finden(&KLASSE_HID, teil).ok_or_else(|| format!("{bezeichnung} ist nicht angeschlossen"))?;
-        let datei = oeffnen(&pfad).map_err(|e| format!("{bezeichnung} lässt sich nicht öffnen ({e})"))?;
+        let pfad = geraet_finden(&KLASSE_HID, teil).ok_or_else(|| tf!("{bezeichnung} ist nicht angeschlossen", "{bezeichnung} is not connected"))?;
+        let datei = oeffnen(&pfad).map_err(|e| tf!("{bezeichnung} lässt sich nicht öffnen ({e})", "{bezeichnung} cannot be opened ({e})"))?;
         Ok(Hid { datei, ereignis: Ereignis::neu(true) })
     }
 
@@ -263,7 +264,7 @@ impl Hid {
         const LAEUFT: i32 = 997;
         const ABGEBROCHEN: i32 = 995;
         if sofort == 0 && io::Error::last_os_error().raw_os_error() != Some(LAEUFT) {
-            return Err(fehler("USB-Übertragung fehlgeschlagen"));
+            return Err(fehler(tx("USB-Übertragung fehlgeschlagen", "USB transfer failed")));
         }
         if !self.ereignis.warten(ms) {
             unsafe { CancelIoEx(self.datei.0, o) };
@@ -273,13 +274,13 @@ impl Hid {
         if unsafe { GetOverlappedResult(self.datei.0, o, &mut n, 1) } != 0 {
             return Ok(Some(n as usize));
         }
-        if io::Error::last_os_error().raw_os_error() == Some(ABGEBROCHEN) { Ok(None) } else { Err(fehler("USB-Übertragung fehlgeschlagen")) }
+        if io::Error::last_os_error().raw_os_error() == Some(ABGEBROCHEN) { Ok(None) } else { Err(fehler(tx("USB-Übertragung fehlgeschlagen", "USB transfer failed"))) }
     }
 
     pub fn schreiben(&self, daten: &[u8]) -> Ergebnis<()> {
         let mut o = self.auftrag();
         let sofort = unsafe { WriteFile(self.datei.0, daten.as_ptr(), daten.len() as u32, null_mut(), &mut o) };
-        self.abschliessen(&mut o, sofort, 1000)?.map(|_| ()).ok_or_else(|| "Das USB-Gerät nimmt keine Daten an".into())
+        self.abschliessen(&mut o, sofort, 1000)?.map(|_| ()).ok_or_else(|| tx("Das USB-Gerät nimmt keine Daten an", "The USB device does not accept data").into())
     }
 
     pub fn lesen(&self, puffer: &mut [u8], ms: u32) -> Ergebnis<Option<usize>> {
@@ -297,11 +298,11 @@ pub struct WinUsb {
 unsafe impl Send for WinUsb {}
 impl WinUsb {
     pub fn neu(klasse: &Guid, teil: &str, bezeichnung: &str) -> Ergebnis<WinUsb> {
-        let pfad = geraet_finden(klasse, teil).ok_or_else(|| format!("{bezeichnung} ist nicht angeschlossen"))?;
-        let datei = oeffnen(&pfad).map_err(|e| format!("{bezeichnung} lässt sich nicht öffnen, läuft L-Connect noch? ({e})"))?;
+        let pfad = geraet_finden(klasse, teil).ok_or_else(|| tf!("{bezeichnung} ist nicht angeschlossen", "{bezeichnung} is not connected"))?;
+        let datei = oeffnen(&pfad).map_err(|e| tf!("{bezeichnung} lässt sich nicht öffnen, läuft L-Connect noch? ({e})", "{bezeichnung} cannot be opened, is L-Connect still running? ({e})"))?;
         let mut usb = null_mut();
         if unsafe { WinUsb_Initialize(datei.0, &mut usb) } == 0 {
-            return Err(fehler(&format!("{bezeichnung} lässt sich nicht öffnen, läuft L-Connect noch?")));
+            return Err(fehler(&tf!("{bezeichnung} lässt sich nicht öffnen, läuft L-Connect noch?", "{bezeichnung} cannot be opened, is L-Connect still running?")));
         }
         for (rohr, ms) in [(0x01u8, 200u32), (0x81, 60)] {
             unsafe { WinUsb_SetPipePolicy(usb, rohr, 3, 4, &ms) };
@@ -311,7 +312,7 @@ impl WinUsb {
 
     pub fn senden(&self, paket: &[u8; 64]) -> Ergebnis<()> {
         let mut n = 0;
-        if unsafe { WinUsb_WritePipe(self.usb, 0x01, paket.as_ptr(), 64, &mut n, null_mut()) } == 0 { Err(fehler("USB-Senden fehlgeschlagen")) } else { Ok(()) }
+        if unsafe { WinUsb_WritePipe(self.usb, 0x01, paket.as_ptr(), 64, &mut n, null_mut()) } == 0 { Err(fehler(tx("USB-Senden fehlgeschlagen", "USB send failed"))) } else { Ok(()) }
     }
 
     /// Verwirft Altes, sendet die Anfrage und liest bis zur gewünschten Länge oder bis nichts mehr kommt.
@@ -351,13 +352,13 @@ unsafe impl Send for Bios {}
 impl Bios {
     pub fn neu() -> Ergebnis<Bios> {
         if registry_text(HKLM, r"HARDWARE\DESCRIPTION\System\BIOS", "BaseBoardProduct").as_deref() != Some(MAINBOARD) {
-            return Err(format!("Diese Steuerung ist nur für das {MAINBOARD} gedacht"));
+            return Err(tf!("Diese Steuerung ist nur für das {MAINBOARD} gedacht", "This control only works with the {MAINBOARD}"));
         }
         let klasse = Guid(0x466747A0, 0x70EC, 0x11DE, [0x8A, 0x39, 0x08, 0x00, 0x20, 0x0C, 0x9A, 0x66]);
         let mut block = null_mut();
         match unsafe { WmiOpenBlock(&klasse, 0x10, &mut block) } {
             0 => Ok(Bios { block, instanz: weit(r"ACPI\PNP0C14\ASUSWMI_0") }),
-            f => Err(format!("Die BIOS-Schnittstelle lässt sich nicht öffnen (Fehler {f})")),
+            f => Err(tf!("Die BIOS-Schnittstelle lässt sich nicht öffnen (Fehler {f})", "The BIOS interface cannot be opened (error {f})")),
         }
     }
 
@@ -365,7 +366,7 @@ impl Bios {
         let (mut aus, mut n) = ([0u8; 16], 16);
         match unsafe { WmiExecuteMethodW(self.block, self.instanz.as_ptr(), u32::from_le_bytes(*methode), ein.len() as u32, ein.as_ptr(), &mut n, aus.as_mut_ptr()) } {
             0 => Ok(aus[0]),
-            f => Err(format!("BIOS-Aufruf fehlgeschlagen (Fehler {f})")),
+            f => Err(tf!("BIOS-Aufruf fehlgeschlagen (Fehler {f})", "BIOS call failed (error {f})")),
         }
     }
 
