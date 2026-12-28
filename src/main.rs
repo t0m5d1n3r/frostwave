@@ -8,9 +8,11 @@ mod bild;
 mod cyber;
 mod drossel;
 mod effekte;
+mod eingabe;
 mod einrichten;
 mod film;
 mod geraete;
+mod grafik;
 mod kern;
 mod konfig;
 mod lamparray;
@@ -26,6 +28,7 @@ mod spiele;
 mod sprache;
 mod steuerungen;
 mod system;
+mod uebertakten;
 mod tinyuz;
 mod ui;
 mod usblicht;
@@ -653,6 +656,9 @@ unsafe extern "system" fn fenster_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 if !IsIconic(h).as_bool() {
                     f.ansicht.status = f.ansicht.kern.status();
                     f.ansicht.verlauf = f.ansicht.kern.verlauf();
+                    if f.ansicht.seite == seiten::EINGABE {
+                        f.ansicht.kern.eingabe_ansehen();
+                    }
                     f.neu_zeichnen();
                 }
             }),
@@ -855,10 +861,24 @@ fn bild_ausgeben(datei: &str, seite: usize, skin: usize, hoehe: usize, einzeln: 
             a.status.gruppen = vec![("01:0a".into(), 3, vec![812, 805, 799]), ("02:0b".into(), 3, vec![801, 808, 811])];
             (a.status.cpu, a.status.pumpe_upm, a.status.pumpe_soll, a.status.luefter_soll) = (Some(47), Some(1523), 25, 800);
             a.status.geraete = geraete::muster();
+            a.k.grafik.luefter = [konfig::Luefterart::Automatik, konfig::Luefterart::Fest, konfig::Luefterart::Kurve][zahl("--grafik").unwrap_or(2.0) as usize % 3];
+            let bereich = |min, max, schritt, normal, einheit| Some(uebertakten::Spielraum { min, max, schritt, normal, einheit });
+            a.status.grafik = Some(kern::Grafikstand {
+                werte: grafik::Werte { temperatur: Some(52), auslastung: Some(23), takt: Some(1695), speichertakt: Some(9751), watt: Some(118), leistung: None, speicher: Some((5210, 24576)), luefter: Some(38), upm: Some(1120) },
+                grenzen: grafik::Grenzen { luefter: 2, prozent: (30, 100), leistung: Some((350_000, 100_000, 400_000)), takt: [bereich(-1000, 1000, 5, 0, "MHz"), bereich(-1000, 3000, 25, 0, "MHz"), None, bereich(-18, 8, 1, 83, "°C")], hoechstens: Some((700, 2100)), ..Default::default() },
+                soll: Some(38),
+            });
+            if std::env::args().any(|x| x == "--takt") {
+                let t = konfig::Taktung { kern: 120, speicher: 600, hoechstens: 1890, ..Default::default() };
+                (a.k.grafik.takt, a.k.grafik.takt_verstanden, a.status.takt) = (t, true, kern::Taktstand::An(t));
+            }
+            a.status.eingaben = eingabe::muster();
             (a.status.anzeige, a.status.akku, a.k.anzeige.werte) = (vec![(0, Some(47)), (3, Some(52))], Some(82), vec![0, 3]);
             if std::env::args().any(|x| x == "--fremd") {
                 // So sieht es auf einem PC ohne die Geräte des Entwicklers aus
                 a.status.geraete.retain(|g| g.id.contains(':'));
+                a.status.geraete.push(geraete::Geraet { id: geraete::GRAFIK.into(), art: geraete::Art::Grafik, name: "AMD Radeon RX 7800 XT".into(), weg: geraete::Weg::Messen });
+                a.status.grafik = Some(kern::Grafikstand { werte: grafik::Werte { temperatur: Some(55), leistung: Some(34), upm: Some(0), takt: Some(2124), ..Default::default() }, ..Default::default() });
                 a.status.geraete.insert(0, geraete::Geraet { id: "hid:1b1c:0c10".into(), art: geraete::Art::Luefter, name: "Corsair Commander Pro".into(), weg: geraete::Weg::Steuerung });
                 a.k.geraete.insert("hid:1b1c:0c10".into(), true);
                 a.status.gruppen = vec![("hid:1b1c:0c10:0".into(), 1, vec![912]), ("hid:1b1c:0c10:1".into(), 1, vec![905])];
@@ -866,8 +886,8 @@ fn bild_ausgeben(datei: &str, seite: usize, skin: usize, hoehe: usize, einzeln: 
             }
             if std::env::args().any(|x| x == "--leer") {
                 // Ein PC, auf dem Frostwave nur erkennt, aber nichts steuern kann
-                a.status.geraete = vec![geraete::Geraet { id: geraete::BOARD.into(), art: geraete::Art::Mainboard, name: "MSI MAG B650 TOMAHAWK".into(), weg: geraete::Weg::Erkannt }, geraete::Geraet { id: "hid:1532:00b7".into(), art: geraete::Art::Maus, name: "Razer DeathAdder V3 Pro".into(), weg: geraete::Weg::Erkannt }];
-                (a.status.gruppen, a.status.cpu, a.status.pumpe_upm) = (vec![], None, None);
+                a.status.geraete = vec![geraete::Geraet { id: geraete::BOARD.into(), art: geraete::Art::Mainboard, name: "MSI MAG B650 TOMAHAWK".into(), weg: geraete::Weg::Erkannt }, geraete::Geraet { id: "hid:3434:0361".into(), art: geraete::Art::Tastatur, name: "Keychron Q6".into(), weg: geraete::Weg::Erkannt }];
+                (a.status.gruppen, a.status.cpu, a.status.pumpe_upm, a.status.grafik, a.status.eingaben) = (vec![], None, None, None, vec![]);
             }
             // Beispiele statt der echten Hardware dieses PCs
             let _ = a.hardware.set(bericht::muster());
@@ -885,7 +905,7 @@ fn bild_ausgeben(datei: &str, seite: usize, skin: usize, hoehe: usize, einzeln: 
             let kalt = a.status.cpu.is_none();
             a.verlauf = (0..720).map(|i| {
                 let last = if (250..520).contains(&i) { 1.0 } else { 0.0 };
-                (if kalt { 0 } else { 46 + (last * 24.0 + (i as f64 / 9.0).sin() * 3.0) as i32 }, 800 + (last * 400.0) as i32, 1500 + (last * 1300.0) as i32)
+                (if kalt { 0 } else { 46 + (last * 24.0 + (i as f64 / 9.0).sin() * 3.0) as i32 }, 800 + (last * 400.0) as i32, 1500 + (last * 1300.0) as i32, if a.status.grafik.is_some() { 41 + (last * 27.0 + (i as f64 / 14.0).sin() * 2.0) as i32 } else { 0 })
             }).collect();
             let mut ui = Ui::neu(z, skins::skin(skin));
             for n in 0..2 {

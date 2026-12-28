@@ -23,7 +23,7 @@
 
 <h2 align="center">Your PC knows when you play. Now your cooling does too.</h2>
 
-**Start a game and fans and pump speed up. Quit, and your PC goes quiet again.** Frostwave does that on its own, runs one light effect across your devices and puts your own GIF on your keyboard. All in a single 1.9 MB app.
+**Start a game and fans and pump speed up. Quit, and your PC goes quiet again.** Frostwave does that on its own. It also controls and overclocks your graphics card, sets up your mouse and keyboard, runs one light effect across your devices and puts your own GIF on your keyboard. All in a single 2.2 MB app.
 
 ## Why Frostwave
 
@@ -32,6 +32,8 @@
 | 🎮 **Reacts to games, not just to heat** | Cooling steps up as soon as the game starts. No profile to switch by hand. |
 | 🧹 **One app instead of three** | On the PC it was built for, it replaced L-Connect 3, AI Suite 3 and Armoury Crate. |
 | 🌊 **One wave, many brands** | Lian Li fans, ASUS board, G.Skill memory and ROG keyboard run in step. OpenRGB adds more. |
+| 🚀 **Your graphics card under control** | Power limit, clocks and temperature limit for NVIDIA, AMD and Intel, plus fans on NVIDIA. New and not yet tried on real hardware. |
+| 🖱️ **Mouse and keyboard without vendor software** | Battery, DPI and polling rate for Razer, Logitech, Corsair, ASUS and older SteelSeries mice, depending on the device. Also new and not yet tried. |
 | 🪶 **Hardly noticeable** | Written in Rust. About 1 % of the processor while you play. |
 | 🔒 **Leaves Windows alone** | Installs no driver and no service. |
 | 🔎 **Finds out what is missing** | Frostwave lists what it cannot control yet and writes a report, so support can be added. |
@@ -65,6 +67,14 @@ The ROG Azoth display works without Armoury Crate: live temperatures and load, c
 - **Throttle guard:** at 90 °C everything goes to maximum, then steps down slowly. No fans surging up and down every few seconds.
 - **Pump protection:** if the pump stops, it restarts at full power and you get a warning.
 - **Careful with your hardware:** untested cooling devices stay off until you switch them on.
+
+### Graphics card, mouse and keyboard in one place
+
+- **Graphics card:** temperature, load, power and fan speed at a glance. On NVIDIA you can also set the fans, fixed or by your own curve, and the power limit. When it gets hot, Frostwave always speeds them up, and the card takes over again when Frostwave closes.
+- **Overclocking:** core and memory clock, temperature limit and maximum clock, on AMD and Intel also voltage, as far as the driver allows. You unlock it first. After a crash, Frostwave never reapplies anything by itself.
+- **Mouse and keyboard:** battery, DPI and polling rate without the vendor's software. Nothing changes until you confirm it with a click.
+
+All of this is new and not yet tested on real devices.
 
 ### Looks like yours
 
@@ -125,19 +135,33 @@ Your report shows whether and how support for your device can be added.
 | 🧪 | NZXT Smart Device V2, RGB & Fan Controller | Fans | – | No |
 | 🧪 | NZXT Kraken X, Z, 2023 and Elite | Pump, and fans except on Kraken X | – | No |
 | 🧪 | About 170 ASUS motherboards, 300 to 500 series | Temperature only, if they use the same fan chip | – | Yes |
+| 🧪 | NVIDIA graphics cards of any brand with their own fans | Readings, fans, power limit, overclocking | Through OpenRGB | Yes, the card controls its fans at first |
+| 🧪 | AMD and Intel graphics cards | Readings; power limit and overclocking if the driver offers it | Through OpenRGB | Yes |
+
+**Mice and keyboards** (🧪, none of them tested on real devices yet)
+
+| Brand | Battery | DPI | Polling rate | Covers |
+|---|:-:|:-:|:-:|---|
+| Razer | Yes | Yes | Yes | About 75 mice and 13 keyboards, such as DeathAdder V3 Pro, Viper V2 Pro and BlackWidow V4 |
+| Logitech | Yes | Yes | Yes | Devices with HID++ 2.0, wired or on Lightspeed, Unifying and Bolt receivers |
+| Corsair | Yes | Yes | Yes | Devices with the newer Bragi protocol, such as Dark Core RGB Pro, K70 Pro and K100 |
+| ASUS | – | Yes | Yes | 20 ROG and TUF mice |
+| SteelSeries | – | Set only | Set only | Older Rival, Sensei and Kinzu; newer models are still missing |
 
 **Known limits**
 
 - Fans plugged into any other motherboard cannot be controlled. The fan chip is wired differently on every model, and a wrong value could stop a pump.
 - Curves and throttle guard need the processor temperature. Motherboards not listed above do not provide it, so Frostwave hides both there.
 - Devices without a switch are only detected, not controlled.
+- Graphics card: fans can only be set on NVIDIA, and Frostwave handles one card only. Voltage is missing on NVIDIA because NVIDIA publishes no command for it. On AMD, overclocking needs a card whose driver offers Overdrive 8. If Frostwave is killed, fans and clocks keep their last values until it starts again.
+- Mice and keyboards: while Razer Synapse, G HUB, iCUE, Armoury Crate or SteelSeries GG is running, Frostwave waits with that brand's devices. On Logitech mice, an onboard profile can override the values.
 - The Azoth display holds one animation at a time, in 16 shades of grey. Longer GIFs are reduced to 36 frames. Transferring a built-in animation is tested; loading your own GIF uses the same path but has not been tried on a real keyboard yet.
 
 ## Small on purpose
 
 | Measured on the development PC | |
 |---|---|
-| Installer and app in one file | **1.9 MB** |
+| Installer and app in one file | **2.2 MB** |
 | Opening the window | **0.2 to 0.4 s**, Neo-City about 1 s |
 | Memory with the window open | **about 55 MB** |
 | CPU with one wave on all devices during a game | **about 1 %** of total capacity (8 threads) |
@@ -244,6 +268,12 @@ The project uses the `x86_64-pc-windows-gnu` target, which needs `dlltool.exe` i
 ## Credits
 
 - [OpenRGB](https://openrgb.org): LED numbers of the ROG Azoth, SDK protocol
+- [OpenRazer](https://github.com/openrazer/openrazer): device table and commands for Razer
+- [Solaar](https://github.com/pwr-Solaar/Solaar): commands for Logitech (HID++ 2.0)
+- [ckb-next](https://github.com/ckb-next/ckb-next): commands for Corsair (Bragi)
+- [libratbag](https://github.com/libratbag/libratbag): device tables and commands for ASUS and SteelSeries mice
+- [NVML](https://developer.nvidia.com/management-library-nvml): interface for NVIDIA graphics cards
+- [ADL](https://github.com/GPUOpen-LibrariesAndSDKs/display-library) and [IGCL](https://github.com/intel/drivers.gpu.control-library): overclocking interfaces of AMD and Intel
 - [rog-azoth-oled](https://github.com/awesomehy/rog-azoth-oled), rog-azoth-control and azoth-nn: commands for the ROG Azoth display
 - [Linux kernel](https://kernel.org): commands from corsair-cpro, nzxt-smart2, nzxt-kraken3 and nct6775
 - [ArduinoHidForWindows](https://github.com/microsoft/ArduinoHidForWindows): HID LampArray report layout

@@ -441,6 +441,12 @@ impl Hid {
         Ok(Hid { datei, ereignis: Ereignis::neu(true) })
     }
 
+    /// Nur für Feature-Berichte. Ohne Lese- und Schreibrecht geöffnet, sonst ließe Windows es bei Maus und Tastatur nicht zu.
+    pub fn nur_merkmale(pfad: &[u16], bezeichnung: &str) -> Ergebnis<Hid> {
+        let datei = oeffnen_mit(pfad, 0, 0).map_err(|e| tf!("{bezeichnung} lässt sich nicht öffnen ({e})", "{bezeichnung} cannot be opened ({e})"))?;
+        Ok(Hid { datei, ereignis: Ereignis::neu(true) })
+    }
+
     /// Feature-Bericht; das erste Byte ist seine Nummer.
     pub fn merkmal_holen(&self, p: &mut [u8]) -> Ergebnis<()> {
         if unsafe { HidD_GetFeature(self.datei.0, p.as_mut_ptr(), p.len() as u32) } != 0 { Ok(()) } else { Err(fehler(tx("USB-Übertragung fehlgeschlagen", "USB transfer failed"))) }
@@ -599,48 +605,16 @@ impl Drop for Prozessorwerte {
     }
 }
 
-/// Erste NVIDIA-Grafikkarte über die Bibliothek, die mit deren Treiber kommt.
-pub struct Grafikkarte {
-    karte: Handle,
-    temperatur: unsafe extern "C" fn(Handle, u32, *mut u32) -> u32,
-    auslastung: unsafe extern "C" fn(Handle, *mut [u32; 2]) -> u32,
-    takt: unsafe extern "C" fn(Handle, u32, *mut u32) -> u32,
-}
-impl Grafikkarte {
-    pub fn neu() -> Option<Grafikkarte> {
+/// Bibliothek aus dem Systemordner; sie bleibt bis zum Ende des Programms geladen.
+pub struct Bibliothek(Handle);
+impl Bibliothek {
+    pub fn laden(name: &str) -> Option<Bibliothek> {
         const NUR_SYSTEM32: u32 = 0x800;
-        unsafe {
-            let dll = LoadLibraryExW(weit("nvml.dll").as_ptr(), null_mut(), NUR_SYSTEM32);
-            if dll.is_null() {
-                return None;
-            }
-            let f = |name: &std::ffi::CStr| Some(GetProcAddress(dll, name.as_ptr().cast())).filter(|f| !f.is_null());
-            let start: unsafe extern "C" fn() -> u32 = std::mem::transmute(f(c"nvmlInit_v2")?);
-            let finden: unsafe extern "C" fn(u32, *mut Handle) -> u32 = std::mem::transmute(f(c"nvmlDeviceGetHandleByIndex_v2")?);
-            let mut karte = null_mut();
-            if start() != 0 || finden(0, &mut karte) != 0 {
-                return None;
-            }
-            Some(Grafikkarte {
-                karte,
-                temperatur: std::mem::transmute(f(c"nvmlDeviceGetTemperature")?),
-                auslastung: std::mem::transmute(f(c"nvmlDeviceGetUtilizationRates")?),
-                takt: std::mem::transmute(f(c"nvmlDeviceGetClockInfo")?),
-            })
-        }
+        let dll = unsafe { LoadLibraryExW(weit(name).as_ptr(), null_mut(), NUR_SYSTEM32) };
+        (!dll.is_null()).then_some(Bibliothek(dll))
     }
-
-    /// 0 = Temperatur, 1 = Auslastung, 2 = Takt
-    pub fn lesen(&self, was: usize) -> Option<i32> {
-        let mut w = [0u32; 2];
-        let fehler = unsafe {
-            match was {
-                0 => (self.temperatur)(self.karte, 0, &mut w[0]),
-                1 => (self.auslastung)(self.karte, &mut w),
-                _ => (self.takt)(self.karte, 0, &mut w[0]),
-            }
-        };
-        (fehler == 0).then_some(w[0] as i32)
+    pub fn funktion(&self, name: &std::ffi::CStr) -> Option<*const c_void> {
+        Some(unsafe { GetProcAddress(self.0, name.as_ptr().cast()) }).filter(|f| !f.is_null())
     }
 }
 
@@ -703,11 +677,16 @@ impl Drop for Bios {
     }
 }
 
-/// Alle Angaben zur HID-Schnittstelle eines Geräts, auf die die Bedingung passt.
+/// Die Angaben zur ersten HID-Schnittstelle eines Geräts, auf die die Bedingung passt.
 pub fn hid_suchen(kennung: &str, passt: impl Fn(&HidAngaben) -> bool) -> Option<HidAngaben> {
-    let (vid, pid) = kennung.strip_prefix("hid:")?.split_once(':')?;
-    let teil = format!("vid_{vid}&pid_{pid}");
-    hid_liste().iter().filter(|p| String::from_utf16_lossy(p).to_ascii_lowercase().contains(&teil)).filter_map(|p| hid_angaben(p)).find(|a| passt(a))
+    hid_teile(kennung).find(|a| passt(a))
+}
+
+/// Alle HID-Schnittstellen eines Geräts, Kennung wie `hid:1532:00b7`.
+pub fn hid_teile(kennung: &str) -> impl Iterator<Item = HidAngaben> {
+    let teil = kennung.split_once(':').and_then(|(_, k)| k.split_once(':')).map(|(vid, pid)| format!("vid_{vid}&pid_{pid}"));
+    let pfade = if teil.is_some() { hid_liste() } else { vec![] };
+    pfade.into_iter().filter(move |p| teil.as_ref().is_some_and(|t| String::from_utf16_lossy(p).to_ascii_lowercase().contains(t))).filter_map(|p| hid_angaben(&p))
 }
 
 // ---- Registry und Prozesse ----

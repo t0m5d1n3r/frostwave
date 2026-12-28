@@ -2,9 +2,9 @@
 //! RAM und Tastatur; jedes Gerät wird nur von genau einem davon angesprochen.
 
 use crate::sprache::{self, tf, tx};
-use crate::{anzeige::{self, Messgeraet}, drossel::Drosselschutz, effekte::{self, Animation}, geraete::{self, Geraet, Weg}, konfig::*, lamparray::{self, LampArray}, luefter::*, openrgb::{OpenRgb, Regler, PORT}, ram::{self, RamLicht}, spiele::Spielerkennung, steuerungen::Steuerung, system::*, usblicht::{Aura, Tastatur, SPALTEN}};
+use crate::{anzeige::{self, Messgeraet}, drossel::Drosselschutz, effekte::{self, Animation}, eingabe::{self, Eingabe, Teilgeraet}, geraete::{self, Geraet, Weg}, grafik::{self, Karte}, konfig::*, lamparray::{self, LampArray}, luefter::*, openrgb::{OpenRgb, Regler, PORT}, ram::{self, RamLicht}, spiele::Spielerkennung, steuerungen::Steuerung, system::*, uebertakten::{Stell, STELLEN}, usblicht::{Aura, Tastatur, SPALTEN}};
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     fs,
     io::Write,
     path::PathBuf,
@@ -61,9 +61,48 @@ pub struct Status {
     /// Lian-Li-Lüfter in Reichweite, die nicht zu diesem PC gehören
     pub freie: Vec<Freie>,
     pub kopplung: Koppelstand,
+    pub grafik: Option<Grafikstand>,
+    pub takt: Taktstand,
+    pub eingaben: Vec<Eingabestand>,
+    /// Letzte Änderung an einer Maus oder Tastatur: Kennung, Nummer und wie es ausging
+    pub eingabe: (String, u8, Koppelstand),
 }
 
-/// Koppeln oder Entkoppeln von Funklüftern
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Grafikstand {
+    pub werte: grafik::Werte,
+    pub grenzen: grafik::Grenzen,
+    /// Von Frostwave eingestellte Lüfterleistung; None = die Karte regelt selbst
+    pub soll: Option<i32>,
+}
+
+/// Wie es um die Übertaktung der Grafikkarte steht
+#[derive(Clone, Default, PartialEq, Debug)]
+pub enum Taktstand {
+    #[default]
+    Aus,
+    Laeuft,
+    An(Taktung),
+    /// Ein anderes Programm für die Grafikkarte läuft
+    Wartet,
+    /// Die Karte steht von allein nicht mehr auf den Werten
+    Verloren,
+    /// Nach einem Absturz nicht wieder angewendet
+    Gesperrt,
+    Fehler(String),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Eingabestand {
+    pub id: String,
+    pub name: String,
+    /// None, solange das Gerät noch nie geantwortet hat
+    pub teil: Option<Teilgeraet>,
+    /// Warum gerade keine neuen Werte kommen
+    pub hinweis: Option<String>,
+}
+
+/// Koppeln oder Entkoppeln von Funklüftern, ebenso Änderungen an Mäusen und Tastaturen
 #[derive(Clone, Default, PartialEq, Debug)]
 pub enum Koppelstand {
     #[default]
@@ -83,8 +122,8 @@ pub enum Filmstand {
     Fehler(String),
 }
 
-/// Messwerte alle 5 Sekunden: CPU-Temperatur, Lüfter- und Pumpendrehzahl.
-pub type Messung = (i32, i32, i32);
+/// Messwerte alle 5 Sekunden: CPU-Temperatur, Lüfter- und Pumpendrehzahl, GPU-Temperatur.
+pub type Messung = (i32, i32, i32, i32);
 const VERLAUF_LAENGE: usize = 720;
 
 const LCONNECT: u32 = 1;
@@ -93,6 +132,9 @@ const ASUS_LICHT: u32 = 4;
 const KUEHLUNG: u32 = 8;
 /// Kein Konflikt, sondern ein Weg zu weiteren Geräten
 const OPENRGB: u32 = 16;
+const GRAFIKPROGRAMM: u32 = 32;
+/// Ab hier ein Bit je Hersteller von Mäusen und Tastaturen
+const EINGABEPROGRAMME: u32 = 64;
 
 pub struct Kern {
     ordner: PathBuf,
@@ -122,6 +164,13 @@ pub struct Kern {
     film: Mutex<Option<Vec<u8>>>,
     /// Gewünschte Kopplung: Adresse der Gruppe, koppeln oder lösen
     kopplung: Mutex<Option<(String, bool)>>,
+    /// Gewünschte Änderung an Maus oder Tastatur: Kennung, Nummer, DPI, Abtastrate
+    eingabe: Mutex<Option<(String, u8, Option<i32>, Option<i32>)>>,
+    eingabe_wecken: Ereignis,
+    /// Gewünschte Übertaktung; None = Karte läuft wie ab Werk
+    taktwunsch: Mutex<Option<Taktung>>,
+    /// Bis wann die Seite mit Maus und Tastatur offen ist; so lange kommen die Werte öfter
+    eingabe_offen: Mutex<Option<Instant>>,
 }
 
 /// Zieldrehzahl je Gruppe und Pumpenleistung.
@@ -215,6 +264,10 @@ impl Kern {
             protokoll: Mutex::new(()),
             film: Default::default(),
             kopplung: Default::default(),
+            eingabe: Default::default(),
+            eingabe_wecken: Ereignis::neu(false),
+            taktwunsch: Default::default(),
+            eingabe_offen: Default::default(),
         });
         if let Err(e) = geladen {
             // Die unlesbare Datei aufheben, statt sie beim nächsten Speichern zu überschreiben
@@ -256,6 +309,35 @@ impl Kern {
         self.status.lock().unwrap().kopplung = Koppelstand::Laeuft;
         *self.kopplung.lock().unwrap() = Some((gruppe, verbinden));
         self.wecken.setzen();
+    }
+    /// Stellt DPI und Abtastrate einer Maus oder Tastatur ein.
+    pub fn eingabe_setzen(&self, id: String, nr: u8, dpi: Option<i32>, hz: Option<i32>) {
+        self.status.lock().unwrap().eingabe = (id.clone(), nr, Koppelstand::Laeuft);
+        *self.eingabe.lock().unwrap() = Some((id, nr, dpi, hz));
+        self.eingabe_wecken.setzen();
+    }
+    /// Übertaktet die Grafikkarte; mit den Vorgaben läuft sie wieder wie ab Werk.
+    pub fn takten(&self, t: Taktung) {
+        self.takt_sperren(false);
+        let an = t != Taktung::default();
+        *self.taktwunsch.lock().unwrap() = an.then_some(t);
+        self.status.lock().unwrap().takt = if an { Taktstand::Laeuft } else { Taktstand::Aus };
+    }
+    fn sperrdatei(&self) -> PathBuf {
+        self.ordner.join("uebertakten-gesperrt.txt")
+    }
+    fn takt_gesperrt(&self) -> bool {
+        self.sperrdatei().exists()
+    }
+    fn takt_sperren(&self, ja: bool) {
+        drop(if ja { fs::write(self.sperrdatei(), "") } else { fs::remove_file(self.sperrdatei()) });
+    }
+    /// Die Seite mit Maus und Tastatur ist gerade zu sehen.
+    pub fn eingabe_ansehen(&self) {
+        let neu = self.eingabe_offen.lock().unwrap().replace(Instant::now() + Duration::from_secs(3)).is_none_or(|t| t < Instant::now());
+        if neu {
+            self.eingabe_wecken.setzen();
+        }
     }
     /// Eine Datei im Ordner der Einstellungen.
     pub fn datei(&self, name: &str) -> PathBuf {
@@ -348,12 +430,13 @@ impl Kern {
         self.log(&tf!("Gestartet (Version {})", "Started (version {})", env!("CARGO_PKG_VERSION")));
         self.herstellerprogramme_suchen();
         self.anwenden(None);
+        grafik::notfall_einrichten();
         geraetewechsel_melden(|| GERAETE_NEU.store(true, Relaxed));
         let faden = |name: &str, f: fn(Arc<Kern>)| {
             let k = self.clone();
             thread::Builder::new().name(name.into()).stack_size(1024 * 1024).spawn(move || f(k)).expect("Thread")
         };
-        vec![faden("Regelung", regelung), faden("Mainboard", board_schleife), faden("RAM", ram_schleife), faden("Tastatur", tastatur_schleife), faden("RGB-Geräte", lampen_schleife), faden("OpenRGB", openrgb_schleife)]
+        vec![faden("Regelung", regelung), faden("Mainboard", board_schleife), faden("RAM", ram_schleife), faden("Tastatur", tastatur_schleife), faden("RGB-Geräte", lampen_schleife), faden("OpenRGB", openrgb_schleife), faden("Grafikkarte", grafik_schleife), faden("Eingabegeräte", eingabe_schleife)]
     }
 
     /// Beendet die Überwachung; danach gelten wieder die normalen Werte.
@@ -366,12 +449,13 @@ impl Kern {
     fn herstellerprogramme_suchen(&self) {
         let mut gefunden = 0;
         prozesse(|name, _| {
-            gefunden |= match name {
+            gefunden |= eingabe::programm_bit(name, EINGABEPROGRAMME) | match name {
                 "L-Connect-Service.exe" => LCONNECT,
                 "AsusFanControlService.exe" | "AISuite3.exe" | "DipAwayMode.exe" => ASUS_LUEFTER,
                 "LightingService.exe" => ASUS_LICHT,
                 "NZXT CAM.exe" | "iCUE.exe" => KUEHLUNG,
                 "OpenRGB.exe" => OPENRGB,
+                "MSIAfterburner.exe" | "FanControl.exe" | "PrecisionX_x64.exe" | "GPUTweakIII.exe" => GRAFIKPROGRAMM,
                 _ => 0,
             }
         });
@@ -389,6 +473,7 @@ impl Kern {
                 LCONNECT => "L-Connect",
                 ASUS_LUEFTER => tx("die ASUS-Lüftersteuerung", "the ASUS fan control"),
                 KUEHLUNG => "NZXT CAM / iCUE",
+                GRAFIKPROGRAMM => tx("ein anderes Programm für die Grafikkarte", "another graphics card tool"),
                 _ => tx("der ASUS-Lichtdienst", "the ASUS lighting service"),
             }))
         } else {
@@ -502,7 +587,7 @@ fn regelung(k: Arc<Kern>) {
         if runde % 5 == 0 {
             let s = k.status.lock().unwrap();
             let alle: Vec<i32> = s.gruppen.iter().flat_map(|g| g.2.iter().copied()).collect();
-            let messung = (s.cpu.unwrap_or(0), alle.iter().sum::<i32>() / alle.len().max(1) as i32, s.pumpe_upm.unwrap_or(0));
+            let messung = (s.cpu.unwrap_or(0), alle.iter().sum::<i32>() / alle.len().max(1) as i32, s.pumpe_upm.unwrap_or(0), s.grafik.and_then(|g| g.werte.temperatur).unwrap_or(0));
             drop(s);
             let mut v = k.verlauf.lock().unwrap();
             if v.len() == VERLAUF_LAENGE {
@@ -662,7 +747,7 @@ impl Regelung {
 
     /// Auf anderen Mainboards; klappt es nicht, bleibt die Temperatur einfach leer.
     fn temperatur_messen(&mut self, stand: &Stand) -> Option<i32> {
-        if !stand.geraete.iter().any(|g| g.weg == Weg::Messen || g.id == geraete::PUMPE) || self.k.herstellerprogramme.load(Relaxed) & ASUS_LUEFTER != 0 {
+        if !stand.geraete.iter().any(|g| g.id == geraete::BOARD && g.weg == Weg::Messen || g.id == geraete::PUMPE) || self.k.herstellerprogramme.load(Relaxed) & ASUS_LUEFTER != 0 {
             return None;
         }
         let f = self.fuehler.get_or_insert_with(|| Fuehler::neu().ok()).as_ref()?;
@@ -1105,7 +1190,376 @@ fn openrgb_schleife(k: Arc<Kern>) {
     }
 }
 
+// ---- Grafikkarte ----
+
+/// Was Frostwave an der Grafikkarte übernommen hat. Es steht auch in einer Datei: Endet das Programm unsauber, gibt der
+/// nächste Start die Karte frei.
+struct Uebernommen {
+    datei: PathBuf,
+    teile: BTreeSet<&'static str>,
+    /// Damit derselbe Fehler nicht alle zwei Sekunden im Protokoll steht
+    fehler: Option<String>,
+}
+const LUEFTER: &str = "luefter";
+const LEISTUNGSGRENZE: &str = "leistung";
+const HOECHSTTAKT: &str = "hoechstens";
+fn teil(s: Stell) -> &'static str {
+    ["kern", "speicher", "spannung", "temperatur"][s as usize]
+}
+impl Uebernommen {
+    fn neu(datei: PathBuf) -> Uebernommen {
+        let t = fs::read_to_string(&datei).unwrap_or_default();
+        let mut teile = BTreeSet::new();
+        for wort in t.split_whitespace() {
+            let (name, wert) = wort.split_once('=').unwrap_or((wort, ""));
+            teile.extend([LUEFTER, LEISTUNGSGRENZE, HOECHSTTAKT].into_iter().chain(STELLEN.map(teil)).find(|n| *n == name));
+            if let (true, Ok(t)) = (name == teil(Stell::Temperatur), wert.parse()) {
+                grafik::temperatur_vorgabe_setzen(t);
+            }
+        }
+        Uebernommen { teile, datei, fehler: None }
+    }
+    fn hat(&self, teil: &str) -> bool {
+        self.teile.contains(teil)
+    }
+    fn takt(&self) -> bool {
+        self.hat(HOECHSTTAKT) || STELLEN.iter().any(|s| self.hat(teil(*s)))
+    }
+    /// Vor dem ersten Befehl mit `true` aufrufen, nach der Rückgabe mit `false`
+    fn merken(&mut self, name: &'static str, ja: bool) {
+        if !(if ja { self.teile.insert(name) } else { self.teile.remove(name) }) {
+            return;
+        }
+        let worte: Vec<String> = self.teile.iter().map(|n| match grafik::temperatur_vorgabe().filter(|_| *n == teil(Stell::Temperatur)) {
+            Some(t) => format!("{n}={t}"),
+            None => n.to_string(),
+        }).collect();
+        // Bis auf die Platte, denn gleich darauf könnte der PC einfrieren
+        drop(if worte.is_empty() { fs::remove_file(&self.datei) } else { fs::File::create(&self.datei).and_then(|mut f| f.write_all(worte.join(" ").as_bytes()).and_then(|_| f.sync_all())) });
+    }
+    fn melden(&mut self, k: &Kern, ergebnis: Ergebnis<()>) {
+        let fehler = ergebnis.err();
+        if let Some(e) = fehler.as_ref().filter(|e| self.fehler.as_ref() != Some(e)) {
+            k.log(&tf!("FEHLER Grafikkarte: {e}", "ERROR Graphics card: {e}"));
+        }
+        self.fehler = fehler;
+    }
+    fn luefter_freigeben(&mut self, karte: &Karte) -> Ergebnis<()> {
+        if self.hat(LUEFTER) {
+            karte.luefter_freigeben()?;
+            self.merken(LUEFTER, false);
+        }
+        Ok(())
+    }
+    fn leistung_freigeben(&mut self, karte: &Karte) -> Ergebnis<()> {
+        if self.hat(LEISTUNGSGRENZE) {
+            karte.leistung_setzen(100)?;
+            self.merken(LEISTUNGSGRENZE, false);
+        }
+        Ok(())
+    }
+    /// Alles versuchen, auch wenn etwas scheitert; gemeldet wird der erste Fehler
+    fn takt_freigeben(&mut self, karte: &Karte) -> Ergebnis<()> {
+        let mut ergebnis = Ok(());
+        for s in STELLEN.into_iter().filter(|s| self.hat(teil(*s))).collect::<Vec<_>>() {
+            match karte.takt_setzen(s, 0) {
+                Ok(()) => self.merken(teil(s), false),
+                Err(e) => ergebnis = ergebnis.and(Err(e)),
+            }
+        }
+        if self.hat(HOECHSTTAKT) {
+            match karte.hoechstens_setzen(0) {
+                Ok(()) => self.merken(HOECHSTTAKT, false),
+                Err(e) => ergebnis = ergebnis.and(Err(e)),
+            }
+        }
+        ergebnis
+    }
+    fn alles_freigeben(&mut self, karte: &Karte) -> Ergebnis<()> {
+        // Zuerst der Takt: Die Lüfter bleiben oben, bis die Karte wieder normal läuft
+        let takt = self.takt_freigeben(karte);
+        let leistung = self.leistung_freigeben(karte);
+        self.luefter_freigeben(karte).and(takt).and(leistung)
+    }
+}
+
+/// Angewendete Übertaktung und was die Karte danach gemeldet hat
+type Angewendet = Option<(Taktung, [Option<i32>; 4])>;
+
+/// Eine Runde der Übertaktung.
+///
+/// Friert der PC ein oder startet der Treiber neu, war die Einstellung wohl zu hoch. Dann wendet Frostwave sie nicht von
+/// allein wieder an, auch nicht beim nächsten Start; erst ein neuer Klick auf Anwenden hebt die Sperre auf.
+fn takt_regeln(k: &Kern, karte: &Karte, steuern: bool, blockiert: bool, hat: &mut Uebernommen, ist: &mut Angewendet) {
+    let gewaehlt = *k.taktwunsch.lock().unwrap();
+    let wunsch = gewaehlt.filter(|_| steuern && !blockiert).map(|t| t.passend(&karte.grenzen)).filter(|t| *t != Taktung::default());
+    let stand = |s: Taktstand| k.status.lock().unwrap().takt = s;
+    let aufgeben = |s: Taktstand| {
+        // Nur, wenn nicht gerade etwas Neues gewählt wurde
+        let mut w = k.taktwunsch.lock().unwrap();
+        if *w == gewaehlt {
+            *w = None;
+            k.status.lock().unwrap().takt = s;
+        }
+    };
+    let freigeben = |hat: &mut Uebernommen| {
+        let e = hat.takt_freigeben(karte);
+        hat.melden(k, e);
+    };
+    let Some(neu) = wunsch else {
+        if hat.takt() {
+            freigeben(hat);
+            if !hat.takt() {
+                k.log(tx("Grafikkarte: Takt wieder wie ab Werk", "Graphics card: clocks back to factory settings"));
+            }
+        }
+        *ist = None;
+        if gewaehlt.is_some() {
+            stand(if blockiert { Taktstand::Wartet } else { Taktstand::Aus });
+        }
+        return;
+    };
+    if let Some((alt, gemeldet)) = ist.as_ref().filter(|i| i.0 == neu) {
+        let weg = STELLEN.iter().any(|s| alt.wert(*s) != 0 && gemeldet[*s as usize].is_some() && karte.takt_lesen(*s).is_some_and(|j| Some(j) != gemeldet[*s as usize]));
+        if weg {
+            k.takt_sperren(true);
+            freigeben(hat);
+            *ist = None;
+            aufgeben(Taktstand::Verloren);
+            k.melden(tx("Die Übertaktung der Grafikkarte ist aus: Der Treiber hat neu gestartet, oder ein anderes Programm hat die Werte geändert.", "Graphics card overclocking is off: the driver restarted, or another program changed the values."));
+        }
+        return;
+    }
+    let alt = ist.take().map_or(Taktung::default(), |i| i.0);
+    match karte.takten(&alt, &neu, |s| hat.merken(s.map_or(HOECHSTTAKT, teil), true)) {
+        Ok(()) => {
+            for s in STELLEN.into_iter().filter(|s| neu.wert(*s) == 0) {
+                hat.merken(teil(s), false);
+            }
+            if neu.hoechstens == 0 {
+                hat.merken(HOECHSTTAKT, false);
+            }
+            // Meldet der Treiber einen Wert gar nicht, lässt er sich auch nicht überwachen
+            *ist = Some((neu, STELLEN.map(|s| karte.takt_lesen(s).filter(|w| *w != 0))));
+            let mut werte: Vec<String> = STELLEN.into_iter().filter(|s| neu.wert(*s) != 0).map(|s| format!("{} {:+} {}", s.name(), neu.wert(s), karte.grenzen.takt[s as usize].map_or("", |b| b.einheit))).collect();
+            if neu.hoechstens > 0 {
+                werte.push(tf!("höchstens {} MHz", "at most {} MHz", neu.hoechstens));
+            }
+            k.log(&tf!("Grafikkarte übertaktet: {}", "Graphics card overclocked: {}", werte.join(", ")));
+            stand(Taktstand::An(neu));
+        }
+        Err(e) => {
+            k.log(&tf!("FEHLER Grafikkarte: {e}", "ERROR Graphics card: {e}"));
+            freigeben(hat);
+            aufgeben(Taktstand::Fehler(e));
+        }
+    }
+}
+
+fn grafik_schleife(k: Arc<Kern>) {
+    const WER: &str = "Grafikkarte";
+    const RUNDE_MS: u32 = 2000;
+    let (mut v, mut karte, mut neustart) = (Versuch::default(), None::<Karte>, 0);
+    let mut hat = Uebernommen::neu(k.ordner.join("grafik-uebernommen.txt"));
+    let mut glatt: Option<f64> = None;
+    let mut gesetzt: Option<(i32, Instant)> = None;
+    let mut angewendet: Angewendet = None;
+    let mut blind = 0;
+    if hat.takt() {
+        k.takt_sperren(true);
+        k.melden(tx("Frostwave wurde mit übertakteter Grafikkarte nicht sauber beendet. Die Übertaktung bleibt deshalb aus.", "Frostwave did not close properly while the graphics card was overclocked. Overclocking therefore stays off."));
+    }
+    let g = k.stand().k.grafik.clone();
+    if g.takt_verstanden && g.takt_beim_start && g.takt != Taktung::default() {
+        if k.takt_gesperrt() {
+            k.status.lock().unwrap().takt = Taktstand::Gesperrt;
+        } else {
+            k.taktwunsch.lock().unwrap().get_or_insert(g.takt);
+        }
+    } else if hat.takt() {
+        k.status.lock().unwrap().takt = Taktstand::Gesperrt;
+    }
+    loop {
+        let s = k.stand();
+        if neustart != k.neustarts.load(Relaxed) {
+            // Nach dem Energiesparmodus regelt die Karte wieder selbst, bis der nächste Befehl kommt
+            (neustart, karte, gesetzt, glatt, angewendet) = (k.neustarts.load(Relaxed), None, None, None, None);
+        }
+        let steuern = s.aktiv(geraete::GRAFIK);
+        let lesen = steuern || s.geraete.iter().any(|g| g.id == geraete::GRAFIK && g.weg == Weg::Messen);
+        if karte.is_none() && (lesen || !hat.teile.is_empty()) {
+            karte = Karte::neu();
+        }
+        let werte = karte.as_ref().filter(|_| lesen).map(|c| (c.werte(), c.grenzen));
+        let g = &s.k.grafik;
+        let blockiert = k.herstellerprogramme.load(Relaxed) & GRAFIKPROGRAMM != 0;
+        let gewollt = steuern && (g.luefter != Luefterart::Automatik || g.leistung != 100);
+        if let Some(c) = &karte {
+            takt_regeln(&k, c, steuern, blockiert, &mut hat, &mut angewendet);
+            if !gewollt || blockiert {
+                gesetzt = None;
+                if hat.hat(LUEFTER) || hat.hat(LEISTUNGSGRENZE) {
+                    let e = hat.leistung_freigeben(c);
+                    let e = hat.luefter_freigeben(c).and(e);
+                    hat.melden(&k, e);
+                }
+            }
+        }
+        match (&karte, werte) {
+            (Some(c), Some((w, grenzen))) if gewollt => {
+                // Träge nach unten, damit die Lüfter nicht pendeln
+                glatt = w.temperatur.map(|t| glatt.map_or(t as f64, |alt| alt + (t as f64 - alt) * if t as f64 > alt { 0.3 } else { 0.04 }));
+                let ok = k.versuchen(WER, GRAFIKPROGRAMM, &mut v, || {
+                    match grafik::ziel(g, w.temperatur, glatt.unwrap_or(0.0), grenzen.prozent).filter(|_| grenzen.luefter > 0) {
+                        Some(p) => {
+                            let schritt = if g.luefter == Luefterart::Kurve { 2 } else { 1 };
+                            // Ab und zu auffrischen, falls der Treiber zwischendurch neu gestartet ist
+                            if gesetzt.is_none_or(|(alt, seit)| (p - alt).abs() >= schritt || p != alt && p == grenzen.prozent.1 || seit.elapsed() > Duration::from_secs(60)) {
+                                hat.merken(LUEFTER, true);
+                                c.luefter_setzen(p)?;
+                                if gesetzt.is_none() {
+                                    k.log(&tf!("Grafikkarte: Lüfter übernommen, {p} %", "Graphics card: fans taken over, {p} %"));
+                                }
+                                gesetzt = Some((p, Instant::now()));
+                            }
+                        }
+                        None => {
+                            gesetzt = None;
+                            hat.luefter_freigeben(c)?;
+                        }
+                    }
+                    if let Some((min, max)) = grenzen.leistung_prozent().filter(|_| g.leistung != 100 || hat.hat(LEISTUNGSGRENZE)) {
+                        let p = g.leistung.clamp(min, max);
+                        hat.merken(LEISTUNGSGRENZE, true);
+                        if c.leistung_setzen(p)? {
+                            k.log(&tf!("Grafikkarte: Leistungsgrenze {p} %", "Graphics card: power limit {p} %"));
+                        }
+                        hat.merken(LEISTUNGSGRENZE, p != 100);
+                    }
+                    Ok(())
+                });
+                // Ohne Regelung soll kein alter Wert stehen bleiben
+                if !ok {
+                    gesetzt = None;
+                    let _ = hat.luefter_freigeben(c);
+                }
+            }
+            _ => {
+                glatt = None;
+                k.hinweis_weg(WER);
+            }
+        }
+        k.status.lock().unwrap().grafik = werte.map(|(werte, grenzen)| Grafikstand { werte, grenzen, soll: gesetzt.map(|g| g.0) });
+        // Nach einem Treiberwechsel oder -absturz ist die alte Verbindung tot
+        blind = if werte.is_some_and(|w| w.0.temperatur.is_none()) { blind + 1 } else { 0 };
+        if hat.teile.is_empty() && (!lesen || blind > 0) || blind >= 5 {
+            (karte, blind) = (None, 0);
+        }
+        if k.ende.warten(RUNDE_MS) {
+            break;
+        }
+    }
+    // War die Verbindung gerade weg, noch ein letzter Versuch
+    if let Some(Err(e)) = karte.or_else(|| if hat.teile.is_empty() { None } else { Karte::neu() }).map(|c| hat.alles_freigeben(&c)) {
+        k.log(&tf!("FEHLER Grafikkarte: {e}", "ERROR Graphics card: {e}"));
+    }
+}
+
+// ---- Maus und Tastatur ----
+
+fn eingabe_schleife(k: Arc<Kern>) {
+    const ABSTAND: Duration = Duration::from_secs(60);
+    const ABSTAND_OFFEN: Duration = Duration::from_secs(4);
+    let mut offen: BTreeMap<String, Eingabe> = BTreeMap::new();
+    let (mut gelesen, mut neustart): (BTreeMap<String, Instant>, _) = (BTreeMap::new(), 0);
+    while !k.ende.warten(0) {
+        let s = k.stand();
+        if neustart != k.neustarts.load(Relaxed) {
+            neustart = k.neustarts.load(Relaxed);
+            offen.clear();
+            gelesen.clear();
+        }
+        let da: Vec<(String, String)> = s.geraete.iter().filter(|g| g.weg == Weg::Eingabe && g.gewaehlt(&s.k.geraete)).map(|g| (g.id.clone(), g.name.clone())).collect();
+        let gibt = |id: &String| da.iter().any(|d| d.0 == *id);
+        offen.retain(|id, _| gibt(id));
+        gelesen.retain(|id, _| gibt(id));
+        k.status.lock().unwrap().eingaben.retain(|e| gibt(&e.id));
+
+        if let Some((id, nr, dpi, hz)) = k.eingabe.lock().unwrap().take() {
+            let name = da.iter().find(|d| d.0 == id).map_or("", |d| d.1.as_str());
+            let ergebnis = match (eingabe::stoert(&id, k.herstellerprogramme.load(Relaxed), EINGABEPROGRAMME), offen.get_mut(&id)) {
+                (Some(p), _) => Err(tf!("{p} läuft gerade. Bitte erst beenden.", "{p} is running. Please close it first.")),
+                (_, None) => Err(tx("Das Gerät ist gerade nicht erreichbar", "The device is not available right now").into()),
+                (_, Some(e)) => e.setzen(nr, dpi, hz),
+            };
+            let werte = [dpi.map(|d| format!("{d} DPI")), hz.map(|h| format!("{h} Hz"))].into_iter().flatten().collect::<Vec<_>>().join(", ");
+            let stand = match ergebnis {
+                Ok(()) => {
+                    k.log(&tf!("{name}: {werte} eingestellt", "{name}: set to {werte}"));
+                    Koppelstand::Fertig(tx("Übernommen.", "Applied."))
+                }
+                Err(e) => {
+                    k.log(&tf!("FEHLER {name}: {werte} nicht eingestellt: {e}", "ERROR {name}: {werte} not set: {e}"));
+                    Koppelstand::Fehler(e)
+                }
+            };
+            k.status.lock().unwrap().eingabe = (id.clone(), nr, stand);
+            gelesen.remove(&id);
+        }
+
+        let zu_sehen = k.eingabe_offen.lock().unwrap().is_some_and(|t| t > Instant::now());
+        let abstand = if zu_sehen { ABSTAND_OFFEN } else { ABSTAND };
+        for (id, name) in &da {
+            if gelesen.get(id).is_some_and(|t| t.elapsed() < abstand) {
+                continue;
+            }
+            let ergebnis = if let Some(p) = eingabe::stoert(id, k.herstellerprogramme.load(Relaxed), EINGABEPROGRAMME) {
+                offen.remove(id);
+                Err(tf!("wartet, solange {p} läuft", "waiting while {p} is running"))
+            } else {
+                let e = match offen.remove(id) {
+                    Some(e) => Ok(e),
+                    None => Eingabe::neu(id, name),
+                };
+                e.and_then(|mut e| {
+                    let r = e.lesen();
+                    // Nach dem Aus- und Einstecken taugt die alte Verbindung nichts mehr
+                    if r.as_ref().err().is_none_or(|e| *e == eingabe::schlaeft()) {
+                        offen.insert(id.clone(), e);
+                    }
+                    r
+                })
+            };
+            gelesen.insert(id.clone(), Instant::now());
+            k.eingabe_melden(id, name, ergebnis);
+        }
+        if Ereignis::eines(&[&k.ende, &k.eingabe_wecken], 1000) == Some(0) {
+            break;
+        }
+    }
+}
+
 impl Kern {
+    /// Eine schlafende Maus behält ihre letzten Werte; dazu kommt der Grund, warum es keine neuen gibt.
+    fn eingabe_melden(&self, id: &str, name: &str, ergebnis: Ergebnis<Vec<Teilgeraet>>) {
+        let mut s = self.status.lock().unwrap();
+        let mut alte: Vec<Eingabestand> = s.eingaben.iter().filter(|e| e.id == id).cloned().collect();
+        let neu = match ergebnis {
+            Ok(teile) => teile.into_iter().map(|t| Eingabestand { id: id.into(), name: t.name.clone().unwrap_or(name.into()), teil: Some(t), hinweis: None }).collect(),
+            Err(e) => {
+                if alte.is_empty() {
+                    alte.push(Eingabestand { id: id.into(), name: name.into(), teil: None, hinweis: None });
+                }
+                alte.iter_mut().for_each(|a| a.hinweis = Some(e.clone()));
+                alte
+            }
+        };
+        // Reihenfolge der Kennungen, damit auf der Seite nichts springt
+        s.eingaben.retain(|e| e.id != id);
+        s.eingaben.extend(neu);
+        s.eingaben.sort_by(|a, b| (&a.id, a.teil.as_ref().map(|t| t.nr)).cmp(&(&b.id, b.teil.as_ref().map(|t| t.nr))));
+    }
+
     /// Das Gerät ist abgewählt oder nicht da.
     fn pausieren(&self, wer: &str, s: &Stand) {
         self.hinweis_weg(wer);
@@ -1137,7 +1591,8 @@ mod tests {
         };
         let s = stand(geraete::muster(), &[]);
         assert!([geraete::PUMPE, geraete::AURA, geraete::LIANLI, geraete::RAM, geraete::AZOTH].iter().all(|id| s.aktiv(id)));
-        assert!(s.aktive(Weg::Steuerung).is_empty() && s.aktiv("openrgb:x") && !s.aktiv("hid:1532:00b7"));
+        assert!(s.aktive(Weg::Steuerung).is_empty() && s.aktiv("openrgb:x") && !s.aktiv("hid:3434:0361"));
+        assert!(s.aktiv(geraete::GRAFIK) && s.aktive(Weg::Eingabe) == ["eingabe:1532:00b7"]);
         let s = stand(geraete::muster(), &[(geraete::AURA, false), ("hid:1e71:2007", true)]);
         assert!(!s.aktiv(geraete::AURA) && s.aktive(Weg::Steuerung) == ["hid:1e71:2007"]);
         // Nicht angeschlossen: nur mit ausdrücklicher Wahl, und nie die Pumpe eines anderen Mainboards

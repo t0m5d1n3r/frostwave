@@ -23,7 +23,7 @@
 
 <h2 align="center">Dein PC weiß, wann du spielst. Deine Kühlung jetzt auch.</h2>
 
-**Startest du ein Spiel, drehen Lüfter und Pumpe auf. Hörst du auf, wird dein PC wieder leise.** Das macht Frostwave von allein. Dazu lässt es einen Lichteffekt über deine Geräte laufen und bringt dein eigenes GIF auf die Tastatur. Alles in einem einzigen Programm mit 1,9 MB.
+**Startest du ein Spiel, drehen Lüfter und Pumpe auf. Hörst du auf, wird dein PC wieder leise.** Das macht Frostwave von allein. Dazu regelt und übertaktet es deine Grafikkarte, stellt Maus und Tastatur ein, lässt einen Lichteffekt über deine Geräte laufen und bringt dein eigenes GIF auf die Tastatur. Alles in einem einzigen Programm mit 2,2 MB.
 
 ## Warum Frostwave
 
@@ -32,6 +32,8 @@
 | 🎮 **Reagiert auf Spiele, nicht nur auf Hitze** | Die Kühlung zieht an, sobald das Spiel startet. Kein Profil von Hand umschalten. |
 | 🧹 **Ein Programm statt drei** | Auf dem PC, für den es entstand, hat es L-Connect 3, AI Suite 3 und Armoury Crate ersetzt. |
 | 🌊 **Eine Welle, viele Marken** | Lian-Li-Lüfter, ASUS-Mainboard, G.Skill-RAM und ROG-Tastatur laufen im Takt. OpenRGB bringt weitere dazu. |
+| 🚀 **Grafikkarte im Griff** | Leistungsgrenze, Takt und Temperaturgrenze für NVIDIA, AMD und Intel, bei NVIDIA auch die Lüfter. Neu und noch nicht an echter Hardware erprobt. |
+| 🖱️ **Maus und Tastatur ohne Herstellersoftware** | Akku, DPI und Abtastrate für Razer, Logitech, Corsair, ASUS und ältere SteelSeries-Mäuse, je nach Gerät. Ebenfalls neu und noch nicht erprobt. |
 | 🪶 **Kaum zu bemerken** | In Rust geschrieben. Etwa 1 % des Prozessors, während du spielst. |
 | 🔒 **Lässt Windows in Ruhe** | Installiert keinen Treiber und keinen Dienst. |
 | 🔎 **Findet selbst, was noch fehlt** | Frostwave listet auf, was es noch nicht steuern kann, und schreibt einen Bericht, damit es eingebaut werden kann. |
@@ -65,6 +67,14 @@ Das Display der ROG Azoth läuft ohne Armoury Crate: Temperaturen und Auslastung
 - **Drosselschutz:** Bei 90 °C läuft alles auf Maximum und geht danach langsam zurück. Kein Auf und Ab der Lüfter alle paar Sekunden.
 - **Pumpenschutz:** Bleibt die Pumpe stehen, läuft sie mit voller Leistung neu an, und du bekommst eine Warnung.
 - **Vorsichtig mit deiner Hardware:** Ungetestete Kühlgeräte bleiben aus, bis du sie einschaltest.
+
+### Grafikkarte, Maus und Tastatur an einem Ort
+
+- **Grafikkarte:** Temperatur, Auslastung, Leistung und Drehzahl auf einen Blick. Bei NVIDIA stellst du auch die Lüfter, fest oder nach eigener Kurve, und die Leistungsgrenze. Bei Hitze dreht Frostwave immer auf, und beim Beenden regelt wieder die Karte.
+- **Übertakten:** Kern- und Speichertakt, Temperaturgrenze und Höchsttakt, bei AMD und Intel auch die Spannung, soweit der Treiber es erlaubt. Du schaltest es erst frei. Nach einem Absturz wendet Frostwave nichts von allein wieder an.
+- **Maus und Tastatur:** Akkustand, DPI und Abtastrate ohne das Programm des Herstellers. Geändert wird nur, was du mit einem Klick bestätigst.
+
+Das alles ist neu und noch nicht an echten Geräten erprobt.
 
 ### Sieht nach dir aus
 
@@ -125,19 +135,33 @@ Mit deinem Bericht lässt sich prüfen, ob und wie dein Gerät eingebaut werden 
 | 🧪 | NZXT Smart Device V2, RGB & Fan Controller | Lüfter | – | Nein |
 | 🧪 | NZXT Kraken X, Z, 2023 und Elite | Pumpe, außer beim Kraken X auch Lüfter | – | Nein |
 | 🧪 | Rund 170 ASUS-Mainboards, 300er bis 500er Reihe | Nur Temperatur, falls derselbe Lüfterchip verbaut ist | – | Ja |
+| 🧪 | NVIDIA-Grafikkarten aller Marken mit eigenen Lüftern | Messwerte, Lüfter, Leistungsgrenze, Übertakten | Über OpenRGB | Ja, die Lüfter regelt zunächst die Karte |
+| 🧪 | Grafikkarten von AMD und Intel | Messwerte; Leistungsgrenze und Übertakten, wenn der Treiber es anbietet | Über OpenRGB | Ja |
+
+**Mäuse und Tastaturen** (🧪, alle noch nicht an echten Geräten getestet)
+
+| Marke | Akku | DPI | Abtastrate | Umfang |
+|---|:-:|:-:|:-:|---|
+| Razer | Ja | Ja | Ja | Rund 75 Mäuse und 13 Tastaturen, etwa DeathAdder V3 Pro, Viper V2 Pro und BlackWidow V4 |
+| Logitech | Ja | Ja | Ja | Geräte mit HID++ 2.0, am Kabel oder an Lightspeed-, Unifying- und Bolt-Empfängern |
+| Corsair | Ja | Ja | Ja | Geräte mit dem neueren Bragi-Protokoll, etwa Dark Core RGB Pro, K70 Pro und K100 |
+| ASUS | – | Ja | Ja | 20 ROG- und TUF-Mäuse |
+| SteelSeries | – | Nur setzen | Nur setzen | Ältere Rival, Sensei und Kinzu; neuere Modelle fehlen noch |
 
 **Bekannte Grenzen**
 
 - Lüfter an anderen Mainboards lassen sich nicht steuern. Der Lüfterchip ist bei jedem Modell anders belegt, und ein falscher Wert könnte eine Pumpe anhalten.
 - Kühlkurven und Drosselschutz brauchen die Prozessortemperatur. Auf Mainboards, die oben nicht genannt sind, ist sie nicht lesbar, deshalb blendet Frostwave beides dort aus.
 - Geräte ohne Schalter werden nur erkannt, nicht gesteuert.
+- Grafikkarte: Lüfter lassen sich nur bei NVIDIA stellen, und Frostwave bedient nur eine Karte. Die Spannung einer NVIDIA-Karte fehlt, weil NVIDIA dafür keinen Befehl veröffentlicht. Bei AMD geht das Übertakten nur mit Karten, deren Treiber Overdrive 8 anbietet. Wird Frostwave gewaltsam beendet, bleiben Lüfter und Takt auf ihrem letzten Wert, bis Frostwave wieder startet.
+- Mäuse und Tastaturen: Solange Razer Synapse, G HUB, iCUE, Armoury Crate oder SteelSeries GG laufen, wartet Frostwave bei den Geräten dieser Marke. Bei Logitech kann ein Profil im Speicher der Maus die Werte überschreiben.
 - Im Display der Azoth ist Platz für eine Animation, in 16 Graustufen. Längere GIFs werden auf 36 Bilder gekürzt. Getestet ist die Übertragung einer mitgelieferten Animation; eigene GIFs nehmen denselben Weg, wurden aber noch nicht an einer echten Tastatur ausprobiert.
 
 ## Absichtlich klein
 
 | Gemessen auf dem Entwicklungs-PC | |
 |---|---|
-| Installer und Programm in einer Datei | **1,9 MB** |
+| Installer und Programm in einer Datei | **2,2 MB** |
 | Fenster öffnen | **0,2 bis 0,4 s**, bei Neo-City etwa 1 s |
 | Arbeitsspeicher mit offenem Fenster | **etwa 55 MB** |
 | Prozessor bei einer Welle auf allen Geräten während eines Spiels | **etwa 1 %** der Gesamtleistung (8 Threads) |
@@ -244,6 +268,12 @@ Das Projekt nutzt das Ziel `x86_64-pc-windows-gnu`, dafür muss `dlltool.exe` im
 ## Quellen
 
 - [OpenRGB](https://openrgb.org): LED-Nummern der ROG Azoth, SDK-Protokoll
+- [OpenRazer](https://github.com/openrazer/openrazer): Gerätetabelle und Befehle für Razer
+- [Solaar](https://github.com/pwr-Solaar/Solaar): Befehle für Logitech (HID++ 2.0)
+- [ckb-next](https://github.com/ckb-next/ckb-next): Befehle für Corsair (Bragi)
+- [libratbag](https://github.com/libratbag/libratbag): Gerätetabellen und Befehle für ASUS- und SteelSeries-Mäuse
+- [NVML](https://developer.nvidia.com/management-library-nvml): Schnittstelle für NVIDIA-Grafikkarten
+- [ADL](https://github.com/GPUOpen-LibrariesAndSDKs/display-library) und [IGCL](https://github.com/intel/drivers.gpu.control-library): Schnittstellen zum Übertakten von AMD und Intel
 - [rog-azoth-oled](https://github.com/awesomehy/rog-azoth-oled), rog-azoth-control und azoth-nn: Befehle für das Display der ROG Azoth
 - [Linux-Kernel](https://kernel.org): Befehle aus corsair-cpro, nzxt-smart2, nzxt-kraken3 und nct6775
 - [ArduinoHidForWindows](https://github.com/microsoft/ArduinoHidForWindows): Aufbau der Berichte von HID LampArray

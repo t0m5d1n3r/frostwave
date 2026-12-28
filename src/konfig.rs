@@ -98,6 +98,52 @@ impl Default for Anzeige {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub enum Luefterart {
+    /// Die Karte regelt selbst; Frostwave liest nur mit
+    #[default]
+    Automatik,
+    Fest,
+    Kurve,
+}
+
+/// Übertaktung, gezählt ab der Vorgabe der Karte: 0 heißt „wie ab Werk“
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct Taktung {
+    pub kern: i32,
+    /// MHz wie in MSI Afterburner. Der frühere Schlüssel „Speicher“ zählte bei NVIDIA doppelt und gilt nicht mehr.
+    #[serde(rename = "SpeicherMhz")]
+    pub speicher: i32,
+    pub spannung: i32,
+    pub temperatur: i32,
+    /// Höchster Kerntakt in MHz; 0 = keine Grenze
+    pub hoechstens: i32,
+}
+
+/// Grafikkarte. Mit den Vorgaben schreibt Frostwave nichts an die Karte.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct Grafik {
+    pub luefter: Luefterart,
+    pub prozent: i32,
+    /// Lüfterleistung in Prozent nach der Temperatur der Karte
+    pub kurve: Vec<(i32, i32)>,
+    /// Leistungsgrenze in Prozent der Vorgabe
+    pub leistung: i32,
+    /// Zuletzt angewendete Werte; ohne `takt_beim_start` gelten sie nur, bis Frostwave endet
+    pub takt: Taktung,
+    pub takt_beim_start: bool,
+    /// Der Hinweis auf die Risiken ist bestätigt; vorher gibt es kein Übertakten
+    pub takt_verstanden: bool,
+}
+
+impl Default for Grafik {
+    fn default() -> Self {
+        Grafik { luefter: Luefterart::Automatik, prozent: 50, kurve: vec![(45, 30), (60, 45), (72, 65), (83, 90)], leistung: 100, takt: Taktung::default(), takt_beim_start: false, takt_verstanden: false }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub enum Profil {
     #[default]
     Automatik,
@@ -175,6 +221,7 @@ pub struct Konfig {
     /// Gewählte und abgewählte Geräte; was hier fehlt, folgt der Vorgabe
     pub geraete: BTreeMap<String, bool>,
     pub anzeige: Anzeige,
+    pub grafik: Grafik,
 }
 
 impl Default for Konfig {
@@ -223,6 +270,7 @@ impl Default for Konfig {
             weitere: Licht::default(),
             geraete: BTreeMap::new(),
             anzeige: Anzeige::default(),
+            grafik: Grafik::default(),
         }
     }
 }
@@ -302,7 +350,9 @@ impl Konfig {
             // Unveränderte Vorgabe von Version 2.0; sie hätte die Pumpe nie unter 20 % gelassen
             self.kurve_pumpe = vorgabe.kurve_pumpe.clone();
         }
-        for (kurve, standard) in [(&mut self.kurve_luefter, vorgabe.kurve_luefter), (&mut self.kurve_pumpe, vorgabe.kurve_pumpe)] {
+        self.grafik.prozent = self.grafik.prozent.clamp(20, 100);
+        self.grafik.leistung = self.grafik.leistung.clamp(20, 150);
+        for (kurve, standard) in [(&mut self.kurve_luefter, vorgabe.kurve_luefter), (&mut self.kurve_pumpe, vorgabe.kurve_pumpe), (&mut self.grafik.kurve, vorgabe.grafik.kurve)] {
             if kurve.len() < 2 || kurve.windows(2).any(|p| p[0].0 >= p[1].0) {
                 *kurve = standard;
             }

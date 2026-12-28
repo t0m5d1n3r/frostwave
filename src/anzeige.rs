@@ -2,7 +2,7 @@
 //! startet; dauerhaft gespeichert wird in ihr dabei nichts. Befehle nach den offenen Beschreibungen
 //! rog-azoth-control (MIT) und azoth-nn.
 
-use crate::{konfig::{Anzeige, Inhalt}, sprache::tx, system::{ortszeit, speicher_belegt, Grafikkarte, Prozessorwerte}};
+use crate::{grafik::Karte, konfig::{Anzeige, Inhalt}, sprache::tx, system::{ortszeit, speicher_belegt, Prozessorwerte}};
 
 pub struct Wert {
     /// Kennzahl in der Tastatur: vorn das Bauteil, hinten die Messgröße
@@ -38,7 +38,7 @@ pub fn name(n: usize) -> &'static str {
 #[derive(Default)]
 pub struct Messgeraet {
     prozessor: Option<Option<Prozessorwerte>>,
-    grafik: Option<Option<Grafikkarte>>,
+    grafik: Option<Option<Karte>>,
 }
 
 impl Messgeraet {
@@ -49,7 +49,10 @@ impl Messgeraet {
                 let (last, takt) = self.prozessor.get_or_insert_with(Prozessorwerte::neu).as_mut()?.lesen()?;
                 Some(if n == 1 { last } else { takt })
             }
-            3..=5 => self.grafik.get_or_insert_with(Grafikkarte::neu).as_ref()?.lesen(n - 3),
+            3..=5 => {
+                let w = self.grafik.get_or_insert_with(Karte::neu).as_ref()?.werte();
+                [w.temperatur, w.auslastung, w.takt][n - 3]
+            }
             _ => speicher_belegt(),
         }
     }
