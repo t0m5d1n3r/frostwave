@@ -78,7 +78,7 @@ pub struct Ansicht {
     /// Auf der Seite gewählt, aber noch nicht an Maus oder Tastatur übertragen: DPI und Abtastrate
     /// Am Regler gewählte, noch nicht angewendete Übertaktung
     taktwahl: Option<Taktung>,
-    eingabewahl: std::collections::BTreeMap<(String, u8), (Option<i32>, Option<i32>)>,
+    eingabewahl: std::collections::BTreeMap<(String, u8), eingabe::Wunsch>,
     /// Freiwillige Ergänzung zum Hardware-Bericht
     pub notiz: String,
     /// Wird erst auf der Seite System gelesen, neben der Bedienung
@@ -739,7 +739,15 @@ impl Ansicht {
             };
             let grenzen = t.dpi.grenzen();
             let (hat_dpi, hat_hz) = (grenzen.is_some(), t.hz.len() > 1);
-            let zeilen = hat_dpi as u8 as f32 + hat_hz as u8 as f32;
+            let schluessel = (e.id.clone(), t.nr);
+            let mut wahl = self.eingabewahl.get(&schluessel).copied().unwrap_or_default();
+            // Was inzwischen so im Gerät steht, ist keine Änderung mehr
+            if t.lesbar {
+                wahl = wahl.ohne(&t.werte);
+            }
+            let stufen = wahl.stufen.or(t.werte.stufen).filter(|_| hat_dpi);
+            let dpizeilen = stufen.map_or(hat_dpi as usize, |s| s.zahl + 1);
+            let zeilen = (dpizeilen + hat_hz as usize + t.werte.ruhe.is_some() as usize + t.werte.warnung.is_some() as usize) as f32;
             let unten = if zeilen > 0.0 { 84.0 } else { 0.0 };
             let hoch = 92.0 + zeilen * 46.0 + unten;
             let c = ui.kasten(&e.name, r(a.x, y, a.b, hoch));
@@ -749,21 +757,48 @@ impl Ansicht {
             ui.leise(&hinweis, r(c.x + 240.0, c.y, c.b - 240.0, 30.0), 12.5, Lage::Rechts);
             let mut zy = c.y + 42.0;
 
-            let schluessel = (e.id.clone(), t.nr);
-            let mut wahl = self.eingabewahl.get(&schluessel).copied().unwrap_or_default();
-            // Was inzwischen so im Gerät steht, ist keine Änderung mehr
-            if t.lesbar {
-                wahl = (wahl.0.filter(|d| Some(*d) != t.werte.dpi), wahl.1.filter(|h| Some(*h) != t.werte.hz));
-            }
-            if let Some((min, max)) = grenzen {
+            if let (Some(mut s), Some((min, max))) = (stufen, grenzen) {
+                let vorher = s;
+                ui.text(tx("DPI-Stufen", "DPI stages"), r(c.x, zy, 120.0, 34.0), 14.0, Lage::Links);
+                if let Some(n) = ui.auswahl(&format!("stufen{i}"), r(c.x + 132.0, zy, c.b - 126.0, 34.0), &["1", "2", "3", "4", "5"], s.zahl - 1) {
+                    s = s.mit_zahl(n + 1, max);
+                }
+                zy += 46.0;
+                // Eine eben erst gewählte Stufe hat hier noch keinen Platz; sie erscheint beim nächsten Bild
+                for j in 0..vorher.zahl {
+                    let platz = i * eingabe::STUFEN_MAX + j;
+                    if j < s.zahl {
+                        let n = j + 1;
+                        ui.text(&tf!("Stufe {n}", "Stage {n}"), r(c.x, zy, 120.0, 34.0), 14.0, Lage::Links);
+                        let mut d = s.dpi[j].clamp(min, max);
+                        let mut neu = ui.zahl("stufe", platz, c.x + 132.0, zy, &mut d, min, max, 50);
+                        let oben = max.min(6400);
+                        let mut k = d.min(oben);
+                        if ui.regler(id("stufe-regler", platz), r(c.x + 300.0, zy, c.b - 420.0, 34.0), &mut k, min, oben, 50) {
+                            (d, neu) = (k, true);
+                        }
+                        if neu {
+                            s.dpi[j] = t.dpi.passend(d);
+                        }
+                        let aktiv = s.aktiv == j;
+                        if ui.knopf(id("stufe-aktiv", platz), r(c.x + c.b - 104.0, zy, 104.0, 34.0), if aktiv { tx("Aktiv", "Active") } else { tx("Wählen", "Select") }, aktiv) {
+                            s.aktiv = j;
+                        }
+                    }
+                    zy += 46.0;
+                }
+                if s != vorher {
+                    (wahl.stufen, ui.nochmal) = (Some(s), true);
+                }
+            } else if let Some((min, max)) = grenzen {
                 ui.text("DPI", r(c.x, zy, 120.0, 34.0), 14.0, Lage::Links);
-                let mut d = wahl.0.or(t.werte.dpi).unwrap_or(t.dpi.passend(800)).clamp(min, max);
+                let mut d = wahl.dpi.or(t.werte.dpi).unwrap_or(t.dpi.passend(800)).clamp(min, max);
                 let neu = if let Dpi::Liste(l) = &t.dpi {
                     let mut l = l.clone();
                     l.sort_unstable();
                     let namen: Vec<String> = l.iter().map(|d| d.to_string()).collect();
                     let namen: Vec<&str> = namen.iter().map(|n| n.as_str()).collect();
-                    let da = wahl.0.or(t.werte.dpi).and_then(|d| l.iter().position(|x| *x == d)).unwrap_or(usize::MAX);
+                    let da = wahl.dpi.or(t.werte.dpi).and_then(|d| l.iter().position(|x| *x == d)).unwrap_or(usize::MAX);
                     ui.auswahl(&format!("dpi{i}"), r(c.x + 132.0, zy, c.b - 132.0, 34.0), &namen, da).inspect(|n| d = l[*n]).is_some()
                 } else {
                     let schritt = match &t.dpi { Dpi::Bereiche(b) => b.iter().map(|b| b.2).max().unwrap_or(50).max(50), _ => 50 };
@@ -777,7 +812,7 @@ impl Ansicht {
                     neu || zog
                 };
                 if neu {
-                    wahl.0 = Some(t.dpi.passend(d));
+                    wahl.dpi = Some(t.dpi.passend(d));
                     ui.nochmal = true;
                 }
                 zy += 46.0;
@@ -786,19 +821,34 @@ impl Ansicht {
                 ui.text(tx("Abtastrate", "Polling rate"), r(c.x, zy, 120.0, 34.0), 14.0, Lage::Links);
                 let namen: Vec<String> = t.hz.iter().map(|h| format!("{h} Hz")).collect();
                 let namen: Vec<&str> = namen.iter().map(|n| n.as_str()).collect();
-                let da = wahl.1.or(t.werte.hz).and_then(|h| t.hz.iter().position(|x| *x == h)).unwrap_or(usize::MAX);
+                let da = wahl.hz.or(t.werte.hz).and_then(|h| t.hz.iter().position(|x| *x == h)).unwrap_or(usize::MAX);
                 if let Some(n) = ui.auswahl(&format!("hz{i}"), r(c.x + 132.0, zy, c.b - 126.0, 34.0), &namen, da) {
-                    (wahl.1, ui.nochmal) = (Some(t.hz[n]), true);
+                    (wahl.hz, ui.nochmal) = (Some(t.hz[n]), true);
                 }
                 zy += 46.0;
             }
+            let mut reihe = |ui: &mut Ui, name: &str, titel: &str, einheit: &str, teiler: i32, moeglich: &[i32], jetzt: Option<i32>, wunsch: &mut Option<i32>| {
+                if jetzt.is_none() {
+                    return;
+                }
+                ui.text(titel, r(c.x, zy, 128.0, 34.0), 14.0, Lage::Links);
+                let namen: Vec<String> = moeglich.iter().map(|w| format!("{} {einheit}", w / teiler)).collect();
+                let namen: Vec<&str> = namen.iter().map(|n| n.as_str()).collect();
+                let da = wunsch.or(jetzt).and_then(|w| moeglich.iter().position(|x| *x == w)).unwrap_or(usize::MAX);
+                if let Some(n) = ui.auswahl(&format!("{name}{i}"), r(c.x + 132.0, zy, c.b - 126.0, 34.0), &namen, da) {
+                    (*wunsch, ui.nochmal) = (Some(moeglich[n]), true);
+                }
+                zy += 46.0;
+            };
+            reihe(ui, "ruhe", tx("Schläft nach", "Sleeps after"), "min", 60, &eingabe::RUHEZEITEN, t.werte.ruhe, &mut wahl.ruhe);
+            reihe(ui, "warnung", tx("Akkuwarnung ab", "Battery alert at"), "%", 1, &eingabe::WARNUNGEN, t.werte.warnung, &mut wahl.warnung);
             if zeilen > 0.0 {
-                let etwas = wahl.0.is_some() || wahl.1.is_some();
+                let etwas = wahl != Default::default();
                 let (id_status, nr_status, stand) = &self.status.eingabe;
                 let stand = if *id_status == e.id && *nr_status == t.nr { stand.clone() } else { Koppelstand::Ruhe };
                 let laeuft = stand == Koppelstand::Laeuft;
                 if ui.knopf(id("uebernehmen", i), r(c.x, zy, 150.0, 34.0), tx("Übernehmen", "Apply"), etwas && !laeuft) && etwas && !laeuft {
-                    self.kern.eingabe_setzen(e.id.clone(), t.nr, wahl.0, wahl.1);
+                    self.kern.eingabe_setzen(e.id.clone(), t.nr, wahl);
                     self.status.eingabe = (e.id.clone(), t.nr, Koppelstand::Laeuft);
                 }
                 let text = match stand {
@@ -811,9 +861,9 @@ impl Ansicht {
                     Koppelstand::Ruhe => String::new(),
                 };
                 ui.leise(&text, r(c.x + 166.0, zy, c.b - 166.0, 34.0), 12.5, Lage::Links);
-                ui.leise(eingabe::haltbarkeit(&e.id), r(c.x, zy + 42.0, c.b, 20.0), 12.5, Lage::Links);
+                ui.leise(eingabe::haltbarkeit(&e.id, stufen.is_some()), r(c.x, zy + 42.0, c.b, 20.0), 12.5, Lage::Links);
             }
-            if wahl == (None, None) {
+            if wahl == Default::default() {
                 self.eingabewahl.remove(&schluessel);
             } else {
                 self.eingabewahl.insert(schluessel, wahl);

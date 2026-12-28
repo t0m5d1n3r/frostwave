@@ -72,7 +72,7 @@ Das Display der ROG Azoth läuft ohne Armoury Crate: Temperaturen und Auslastung
 
 - **Grafikkarte:** Temperatur, Auslastung, Leistung und Drehzahl auf einen Blick. Bei NVIDIA stellst du auch die Lüfter, fest oder nach eigener Kurve, und die Leistungsgrenze. Bei Hitze dreht Frostwave immer auf, und beim Beenden regelt wieder die Karte.
 - **Übertakten:** Kern- und Speichertakt, Temperaturgrenze und Höchsttakt, bei AMD und Intel auch die Spannung, soweit der Treiber es erlaubt. Du schaltest es erst frei. Nach einem Absturz wendet Frostwave nichts von allein wieder an.
-- **Maus und Tastatur:** Akkustand, DPI und Abtastrate ohne das Programm des Herstellers. Geändert wird nur, was du mit einem Klick bestätigst.
+- **Maus und Tastatur:** Akkustand, DPI und Abtastrate ohne das Programm des Herstellers. Bei vielen Razer-Mäusen auch die bis zu fünf DPI-Stufen, die du an der Maus umschaltest, dazu Ruhezustand und Akkuwarnung. Geändert wird nur, was du mit einem Klick bestätigst.
 
 Das alles ist neu und noch nicht an echten Geräten erprobt.
 

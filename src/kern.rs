@@ -165,7 +165,7 @@ pub struct Kern {
     /// Gewünschte Kopplung: Adresse der Gruppe, koppeln oder lösen
     kopplung: Mutex<Option<(String, bool)>>,
     /// Gewünschte Änderung an Maus oder Tastatur: Kennung, Nummer, DPI, Abtastrate
-    eingabe: Mutex<Option<(String, u8, Option<i32>, Option<i32>)>>,
+    eingabe: Mutex<Option<(String, u8, eingabe::Wunsch)>>,
     eingabe_wecken: Ereignis,
     /// Gewünschte Übertaktung; None = Karte läuft wie ab Werk
     taktwunsch: Mutex<Option<Taktung>>,
@@ -311,9 +311,9 @@ impl Kern {
         self.wecken.setzen();
     }
     /// Stellt DPI und Abtastrate einer Maus oder Tastatur ein.
-    pub fn eingabe_setzen(&self, id: String, nr: u8, dpi: Option<i32>, hz: Option<i32>) {
+    pub fn eingabe_setzen(&self, id: String, nr: u8, wunsch: eingabe::Wunsch) {
         self.status.lock().unwrap().eingabe = (id.clone(), nr, Koppelstand::Laeuft);
-        *self.eingabe.lock().unwrap() = Some((id, nr, dpi, hz));
+        *self.eingabe.lock().unwrap() = Some((id, nr, wunsch));
         self.eingabe_wecken.setzen();
     }
     /// Übertaktet die Grafikkarte; mit den Vorgaben läuft sie wieder wie ab Werk.
@@ -1485,14 +1485,14 @@ fn eingabe_schleife(k: Arc<Kern>) {
         gelesen.retain(|id, _| gibt(id));
         k.status.lock().unwrap().eingaben.retain(|e| gibt(&e.id));
 
-        if let Some((id, nr, dpi, hz)) = k.eingabe.lock().unwrap().take() {
+        if let Some((id, nr, wunsch)) = k.eingabe.lock().unwrap().take() {
             let name = da.iter().find(|d| d.0 == id).map_or("", |d| d.1.as_str());
             let ergebnis = match (eingabe::stoert(&id, k.herstellerprogramme.load(Relaxed), EINGABEPROGRAMME), offen.get_mut(&id)) {
                 (Some(p), _) => Err(tf!("{p} läuft gerade. Bitte erst beenden.", "{p} is running. Please close it first.")),
                 (_, None) => Err(tx("Das Gerät ist gerade nicht erreichbar", "The device is not available right now").into()),
-                (_, Some(e)) => e.setzen(nr, dpi, hz),
+                (_, Some(e)) => e.setzen(nr, &wunsch),
             };
-            let werte = [dpi.map(|d| format!("{d} DPI")), hz.map(|h| format!("{h} Hz"))].into_iter().flatten().collect::<Vec<_>>().join(", ");
+            let werte = wunsch.text();
             let stand = match ergebnis {
                 Ok(()) => {
                     k.log(&tf!("{name}: {werte} eingestellt", "{name}: set to {werte}"));

@@ -15,7 +15,84 @@ pub struct Werte {
     pub laedt: bool,
     pub dpi: Option<i32>,
     pub hz: Option<i32>,
+    /// Nur, wenn sich die Stufen lesen und setzen lassen
+    pub stufen: Option<Stufen>,
+    /// Sekunden ohne Bewegung, bis das Gerät schläft
+    pub ruhe: Option<i32>,
+    /// Akkustand in Prozent, ab dem das Gerät warnt
+    pub warnung: Option<i32>,
 }
+
+pub const STUFEN_MAX: usize = 5;
+/// DPI-Stufen, zwischen denen die Taste an der Maus umschaltet
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Stufen {
+    /// Wie viele der Werte gelten, mindestens eine
+    pub zahl: usize,
+    /// Welche gerade gilt, ab 0
+    pub aktiv: usize,
+    /// Hinter den geltenden steht 0
+    pub dpi: [i32; STUFEN_MAX],
+}
+impl Stufen {
+    pub fn aus(werte: &[i32], aktiv: usize) -> Option<Stufen> {
+        if werte.is_empty() || werte.len() > STUFEN_MAX || werte.iter().any(|w| *w <= 0) {
+            return None;
+        }
+        let mut dpi = [0; STUFEN_MAX];
+        dpi[..werte.len()].copy_from_slice(werte);
+        Some(Stufen { zahl: werte.len(), aktiv: aktiv.min(werte.len() - 1), dpi })
+    }
+    pub fn werte(&self) -> &[i32] {
+        &self.dpi[..self.zahl]
+    }
+    /// Neue Stufen verdoppeln die letzte, soweit die Maus das kann.
+    pub fn mit_zahl(mut self, zahl: usize, max: i32) -> Stufen {
+        let zahl = zahl.clamp(1, STUFEN_MAX);
+        for i in 1..STUFEN_MAX {
+            if i >= zahl {
+                self.dpi[i] = 0;
+            } else if i >= self.zahl {
+                self.dpi[i] = (self.dpi[i - 1] * 2).min(max);
+            }
+        }
+        (self.zahl, self.aktiv) = (zahl, self.aktiv.min(zahl - 1));
+        self
+    }
+}
+
+/// Was der Nutzer ändern möchte; None bleibt, wie es ist.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Wunsch {
+    pub dpi: Option<i32>,
+    pub hz: Option<i32>,
+    pub stufen: Option<Stufen>,
+    pub ruhe: Option<i32>,
+    pub warnung: Option<i32>,
+}
+impl Wunsch {
+    /// Nur, was sich vom Stand im Gerät unterscheidet
+    pub fn ohne(self, w: &Werte) -> Wunsch {
+        fn neu<T: PartialEq>(a: Option<T>, b: Option<T>) -> Option<T> {
+            if a == b { None } else { a }
+        }
+        Wunsch { dpi: neu(self.dpi, w.dpi), hz: neu(self.hz, w.hz), stufen: neu(self.stufen, w.stufen), ruhe: neu(self.ruhe, w.ruhe), warnung: neu(self.warnung, w.warnung) }
+    }
+    pub fn text(&self) -> String {
+        let stufen = self.stufen.map(|s| {
+            let (werte, nr) = (s.werte().iter().map(|d| d.to_string()).collect::<Vec<_>>().join(" / "), s.aktiv + 1);
+            tf!("DPI-Stufen {werte}, aktiv {nr}", "DPI stages {werte}, active {nr}")
+        });
+        let ruhe = self.ruhe.map(|r| {
+            let m = r / 60;
+            tf!("Ruhezustand nach {m} min", "sleep after {m} min")
+        });
+        [self.dpi.map(|d| format!("{d} DPI")), stufen, self.hz.map(|h| format!("{h} Hz")), ruhe, self.warnung.map(|p| tf!("Akkuwarnung ab {p} %", "battery warning at {p} %"))].into_iter().flatten().collect::<Vec<_>>().join(", ")
+    }
+}
+/// Zur Wahl gestellte Zeiten in Sekunden; die Maus nimmt 60 bis 900
+pub const RUHEZEITEN: [i32; 6] = [60, 120, 180, 300, 600, 900];
+pub const WARNUNGEN: [i32; 5] = [5, 10, 15, 20, 25];
 
 /// Mögliche DPI-Werte
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -293,6 +370,29 @@ const RAZER: &[Razer] = &[
     m(0x02D7, "BlackWidow V4 TKL HyperSpeed", true, 0x1F, 0, 0, Hz::Neu(1000, 0), 0x1F, true),
 ];
 
+/// Kennung und die Nummern der Vorgänge für DPI-Stufen, Ruhezustand und Akkuwarnung, 0 = gibt es nicht.
+/// Aus razermouse_driver.c von OpenRazer
+#[rustfmt::skip]
+const RAZER_MEHR: &[(u16, u8, u8, u8)] = &[
+    (0x0024, 0, 0xFF, 0xFF), (0x0025, 0, 0xFF, 0xFF), (0x0032, 0, 0xFF, 0xFF), (0x003E, 0, 0xFF, 0xFF), (0x003F, 0, 0xFF, 0xFF),
+    (0x0044, 0, 0xFF, 0xFF), (0x0045, 0, 0xFF, 0xFF), (0x0048, 0, 0xFF, 0xFF), (0x0059, 0xFF, 0xFF, 0xFF), (0x005A, 0xFF, 0xFF, 0xFF),
+    (0x0060, 0xFF, 0, 0), (0x0062, 0xFF, 0xFF, 0xFF), (0x0065, 0xFF, 0, 0), (0x006F, 0xFF, 0xFF, 0xFF), (0x0070, 0xFF, 0xFF, 0xFF),
+    (0x0072, 0, 0xFF, 0xFF), (0x0073, 0, 0xFF, 0xFF), (0x0077, 0x1F, 0xFF, 0xFF), (0x0078, 0xFF, 0, 0), (0x007A, 0xFF, 0xFF, 0xFF),
+    (0x007B, 0xFF, 0xFF, 0xFF), (0x007C, 0xFF, 0xFF, 0xFF), (0x007D, 0xFF, 0xFF, 0xFF), (0x0080, 0x1F, 0xFF, 0xFF), (0x0083, 0xFF, 0xFF, 0xFF),
+    (0x0086, 0, 0xFF, 0xFF), (0x0088, 0, 0xFF, 0xFF), (0x008A, 0xFF, 0, 0), (0x008C, 0xFF, 0, 0), (0x008F, 0x1F, 0x1F, 0x1F),
+    (0x0090, 0x1F, 0x1F, 0x1F), (0x0091, 0xFF, 0, 0), (0x0094, 0x1F, 0xFF, 0xFF), (0x0095, 0x1F, 0xFF, 0xFF), (0x0096, 0xFF, 0, 0),
+    (0x0099, 0xFF, 0, 0), (0x009A, 0x1F, 0x1F, 0x1F), (0x009C, 0x1F, 0x1F, 0xFF), (0x009E, 0x1F, 0x1F, 0x1F), (0x009F, 0x1F, 0x1F, 0x1F),
+    (0x00A1, 0xFF, 0, 0), (0x00A3, 0xFF, 0, 0), (0x00A5, 0x1F, 0x1F, 0xFF), (0x00A6, 0x1F, 0x1F, 0xFF), (0x00A7, 0x1F, 0x1F, 0x1F),
+    (0x00A8, 0x1F, 0x1F, 0x1F), (0x00AA, 0x1F, 0x1F, 0xFF), (0x00AB, 0x1F, 0x1F, 0xFF), (0x00AF, 0x1F, 0x1F, 0xFF), (0x00B0, 0x1F, 0x1F, 0xFF),
+    (0x00B2, 0x1F, 0, 0), (0x00B3, 0x1F, 0x1F, 0xFF), (0x00B4, 0x1F, 0x1F, 0xFF), (0x00B6, 0x1F, 0x1F, 0x1F), (0x00B7, 0x1F, 0x1F, 0x1F),
+    (0x00B8, 0x1F, 0x1F, 0x1F), (0x00B9, 0x1F, 0x1F, 0x1F), (0x00BE, 0x1F, 0x1F, 0x1F), (0x00BF, 0x1F, 0x1F, 0x1F), (0x00C0, 0x1F, 0x1F, 0x1F),
+    (0x00C1, 0x1F, 0x1F, 0x1F), (0x00C2, 0x1F, 0x1F, 0x1F), (0x00C3, 0x1F, 0x1F, 0x1F), (0x00C4, 0x1F, 0x1F, 0x1F), (0x00C5, 0x1F, 0x1F, 0x1F),
+    (0x00C7, 0x1F, 0x1F, 0x1F), (0x00C8, 0x1F, 0x1F, 0x1F), (0x00CB, 0x1F, 0, 0), (0x00CC, 0x1F, 0x1F, 0xFF), (0x00CD, 0x1F, 0x1F, 0xFF),
+    (0x00D0, 0x1F, 0x1F, 0x1F), (0x00D1, 0x1F, 0x1F, 0x1F), (0x00D3, 0x1F, 0x1F, 0x1F), (0x00D4, 0x1F, 0x1F, 0x1F), (0x00D6, 0x1F, 0x1F, 0xFF),
+    (0x00D7, 0x1F, 0x1F, 0xFF), (0x00DA, 0x1F, 0x1F, 0xFF), (0x00DB, 0x1F, 0x1F, 0x1F), (0x00DE, 0x1F, 0x1F, 0x1F), (0x00DF, 0x1F, 0x1F, 0x1F),
+    (0x00E0, 0x1F, 0xFF, 0xFF), (0x00E5, 0x1F, 0x1F, 0x1F), (0x00E6, 0x1F, 0x1F, 0x1F),
+];
+
 const RAZER_LAENGE: usize = 91;
 
 /// Feature-Bericht: vorn die Berichtsnummer 0, dann 90 Bytes mit einer Prüfsumme an vorletzter Stelle.
@@ -335,7 +435,32 @@ fn razer_fragen(l: &dyn Leitung, vorgang: u8, klasse: u8, befehl: u8, groesse: u
 const RAZER_NEU: [(i32, u8); 7] = [(125, 0x40), (250, 0x20), (500, 0x10), (1000, 8), (2000, 4), (4000, 2), (8000, 1)];
 const RAZER_ALT: [(i32, u8); 3] = [(125, 8), (500, 2), (1000, 1)];
 
+/// Kennt dieses Modell den Befehl nicht, fehlt nur diese Angabe.
+fn wenn_bekannt<T>(e: Ergebnis<T>) -> Ergebnis<Option<T>> {
+    match e {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if e == abgelehnt() => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Antwort: Ablage, aktive Stufe ab 1, Zahl der Stufen, dann je Stufe Nummer, X, Y und zwei leere Bytes.
+fn razer_stufen(a: &[u8; 80]) -> Option<Stufen> {
+    let zahl = a[2] as usize;
+    if !(1..=STUFEN_MAX).contains(&zahl) {
+        return None;
+    }
+    let werte: Vec<i32> = a[3..].chunks_exact(7).take(zahl).map(|s| u16::from_be_bytes([s[1], s[2]]) as i32).collect();
+    // Die Nummern in den Stufen zählen je nach Programm, das sie schrieb, ab 0 oder ab 1; die aktive zählt immer ab 1
+    let aktiv = (a[1] as usize).saturating_sub(1);
+    Stufen::aus(&werte, aktiv)
+}
+
 impl Razer {
+    fn mehr(&self) -> (u8, u8, u8) {
+        RAZER_MEHR.iter().find(|m| m.0 == self.pid).map_or((0, 0, 0), |m| (m.1, m.2, m.3))
+    }
+
     fn raten(&self) -> Vec<i32> {
         match self.hz {
             Hz::Keine => vec![],
@@ -370,10 +495,37 @@ impl Razer {
                 w.laedt = razer_fragen(l, self.akku, 0x07, 0x84, 2, &[])?[1] == 1;
             }
         }
+        let (stufen, ruhe, warnung) = self.mehr();
+        if stufen > 0 {
+            w.stufen = wenn_bekannt(razer_fragen(l, stufen, 0x04, 0x86, 0x26, &[1]))?.and_then(|a| razer_stufen(&a));
+        }
+        if ruhe > 0 {
+            w.ruhe = wenn_bekannt(razer_fragen(l, ruhe, 0x07, 0x83, 2, &[]))?.map(|a| u16::from_be_bytes([a[0], a[1]]) as i32).filter(|r| *r > 0);
+        }
+        if warnung > 0 {
+            w.warnung = wenn_bekannt(razer_fragen(l, warnung, 0x07, 0x81, 1, &[]))?.map(|a| (a[0] as i32 * 100 + 127) / 255).filter(|p| *p > 0);
+        }
         Ok(w)
     }
 
-    fn setzen(&self, l: &dyn Leitung, dpi: Option<i32>, hz: Option<i32>) -> Ergebnis<()> {
+    fn setzen(&self, l: &dyn Leitung, w: &Wunsch) -> Ergebnis<()> {
+        let (dpi, hz) = (w.dpi, w.hz);
+        let (stufen, ruhe, warnung) = self.mehr();
+        if let Some(s) = w.stufen.filter(|_| stufen > 0) {
+            let mut d = vec![1, s.aktiv as u8 + 1, s.zahl as u8];
+            for (i, dpi) in s.werte().iter().enumerate() {
+                let [h, n] = ((*dpi).clamp(100, self.dpi) as u16).to_be_bytes();
+                d.extend([i as u8, h, n, h, n, 0, 0]);
+            }
+            razer_fragen(l, stufen, 0x04, 0x06, 0x26, &d)?;
+        }
+        if let Some(r) = w.ruhe.filter(|_| ruhe > 0) {
+            razer_fragen(l, ruhe, 0x07, 0x03, 2, &(r.clamp(60, 900) as u16).to_be_bytes())?;
+        }
+        if let Some(p) = w.warnung.filter(|_| warnung > 0) {
+            // 5 % sind 0x0C, 25 % sind 0x3F
+            razer_fragen(l, warnung, 0x07, 0x01, 1, &[(p * 255 / 100).clamp(0x0C, 0x3F) as u8])?;
+        }
         if let Some(d) = dpi.filter(|_| self.dpi > 0) {
             let [h, n] = (d.clamp(100, self.dpi) as u16).to_be_bytes();
             razer_fragen(l, self.vorgang, 0x04, 0x05, 7, &[1, h, n, h, n, 0, 0])?;
@@ -862,7 +1014,10 @@ pub fn stoert(id: &str, laufende: u32, erstes: u32) -> Option<&'static str> {
 }
 
 /// Wie lange eine Einstellung hält; je Hersteller verschieden.
-pub fn haltbarkeit(id: &str) -> &'static str {
+pub fn haltbarkeit(id: &str, stufen: bool) -> &'static str {
+    if stufen {
+        return tx("Die Stufen werden in der Maus gespeichert. Mit der DPI-Taste an der Maus schaltest du sie um.", "The stages are stored in the mouse. The DPI button on the mouse switches between them.");
+    }
     match id.strip_prefix(VORSATZ).and_then(|k| k.get(..4)) {
         Some("0b05" | "1038") => tx("Die Werte werden in der Maus gespeichert.", "The values are stored in the mouse."),
         Some("1532") => tx("Die DPI-Zahl wird in der Maus abgelegt. Die Taste für DPI-Stufen an der Maus gilt weiter.", "The DPI value is stored in the mouse. The DPI button on the mouse keeps working."),
@@ -909,10 +1064,11 @@ impl Eingabe {
     }
 
     /// Schreibt die Werte und liest nach, ob das Gerät sie übernommen hat.
-    pub fn setzen(&mut self, nr: u8, dpi: Option<i32>, hz: Option<i32>) -> Ergebnis<()> {
+    pub fn setzen(&mut self, nr: u8, w: &Wunsch) -> Ergebnis<()> {
+        let (dpi, hz) = (w.dpi, w.hz);
         let l = self.wege[0].as_ref();
         match &self.modell {
-            Modell::Razer(g) => g.setzen(l, dpi, hz)?,
+            Modell::Razer(g) => g.setzen(l, w)?,
             Modell::Logitech { da, .. } => da.iter().find(|g| g.nr == nr).ok_or_else(schlaeft)?.setzen(l, dpi, hz).map_err(profilspeicher)?,
             Modell::Corsair(g, _) => corsair_setzen(l, g, dpi, hz)?,
             Modell::Asus(g) => asus_setzen(l, g, dpi, hz)?,
@@ -920,8 +1076,8 @@ impl Eingabe {
         }
         l.pause(150);
         let logitech = matches!(self.modell, Modell::Logitech { .. });
-        let w = self.lesen()?.into_iter().find(|t| t.nr == nr).ok_or_else(schlaeft)?.werte;
-        if dpi.is_some_and(|d| w.dpi != Some(d)) || hz.is_some_and(|h| w.hz != Some(h)) {
+        let jetzt = self.lesen()?.into_iter().find(|t| t.nr == nr).ok_or_else(schlaeft)?.werte;
+        if w.ohne(&jetzt) != Wunsch::default() {
             let e = tx("Das Gerät hat die Werte nicht übernommen", "The device did not take over the values").to_string();
             return Err(if logitech { profilspeicher(e) } else { e });
         }
@@ -986,8 +1142,8 @@ pub fn muster() -> Vec<crate::kern::Eingabestand> {
         hinweis,
     };
     vec![
-        eins("eingabe:1532:00b7", "Razer DeathAdder V3 Pro", Art::Maus, Werte { akku: Some(76), laedt: false, dpi: Some(1600), hz: Some(1000) }, Dpi::Bereiche(vec![(100, 35000, 50)]), &[125, 500, 1000], None),
-        eins("eingabe:1b1c:1b62", "Corsair K57 RGB Wireless", Art::Tastatur, Werte { akku: Some(41), laedt: true, dpi: None, hz: None }, Dpi::Keine, &[], Some(schlaeft())),
+        eins("eingabe:1532:00b7", "Razer DeathAdder V3 Pro", Art::Maus, Werte { akku: Some(76), laedt: false, dpi: Some(1600), hz: Some(1000), stufen: Stufen::aus(&[800, 1600, 3200], 1), ruhe: Some(300), warnung: Some(15) }, Dpi::Bereiche(vec![(100, 35000, 50)]), &[125, 500, 1000], None),
+        eins("eingabe:1b1c:1b62", "Corsair K57 RGB Wireless", Art::Tastatur, Werte { akku: Some(41), laedt: true, ..Default::default() }, Dpi::Keine, &[], Some(schlaeft())),
     ]
 }
 
@@ -1060,6 +1216,9 @@ mod tests {
                 (0, 0x85) => a[9] = 2,
                 (7, 0x80) => a[10] = 0xFF,
                 (7, 0x84) => a[10] = 1,
+                (4, 0x86) => a[9..26].copy_from_slice(&[1, 2, 2, 1, 3, 0x20, 3, 0x20, 0, 0, 2, 6, 0x40, 6, 0x40, 0, 0]),
+                (7, 0x83) => a[9..11].copy_from_slice(&[1, 0x2C]),
+                (7, 0x81) => a[9] = 0x26,
                 _ => {}
             }
             // Vorher noch „beschäftigt“ und die Antwort auf die Frage eines anderen Programms
@@ -1068,15 +1227,68 @@ mod tests {
             vec![fremd, warten, a]
         });
         let g = razer(0x00B7);
-        assert_eq!(g.lesen(&l).unwrap(), Werte { akku: Some(100), laedt: true, dpi: Some(1600), hz: Some(500) });
+        assert_eq!(g.lesen(&l).unwrap(), Werte { akku: Some(100), laedt: true, dpi: Some(1600), hz: Some(500), stufen: Stufen::aus(&[800, 1600], 1), ruhe: Some(300), warnung: Some(15) });
         l.bereit.lock().unwrap().clear();
-        g.setzen(&l, Some(800), None).unwrap();
+        g.setzen(&l, &Wunsch { dpi: Some(800), ..Default::default() }).unwrap();
         assert_eq!(l.letzter()[6..16], [7, 4, 5, 1, 3, 0x20, 3, 0x20, 0, 0]);
         l.bereit.lock().unwrap().clear();
-        g.setzen(&l, None, Some(1000)).unwrap();
+        g.setzen(&l, &Wunsch { hz: Some(1000), ..Default::default() }).unwrap();
         assert_eq!(l.letzter()[6..10], [1, 0, 5, 1]);
         l.bereit.lock().unwrap().clear();
-        assert!(g.setzen(&l, None, Some(4000)).is_err());
+        assert!(g.setzen(&l, &Wunsch { hz: Some(4000), ..Default::default() }).is_err());
+        l.bereit.lock().unwrap().clear();
+        g.setzen(&l, &Wunsch { stufen: Stufen::aus(&[400, 1600, 3200], 2), ..Default::default() }).unwrap();
+        assert_eq!(l.letzter()[6..33], [0x26, 4, 6, 1, 3, 3, 0, 1, 0x90, 1, 0x90, 0, 0, 1, 6, 0x40, 6, 0x40, 0, 0, 2, 0x0C, 0x80, 0x0C, 0x80, 0, 0]);
+        l.bereit.lock().unwrap().clear();
+        g.setzen(&l, &Wunsch { ruhe: Some(600), ..Default::default() }).unwrap();
+        assert_eq!(l.letzter()[6..11], [2, 7, 3, 2, 0x58]);
+        for (p, roh) in [(5, 0x0C), (15, 0x26), (25, 0x3F)] {
+            l.bereit.lock().unwrap().clear();
+            g.setzen(&l, &Wunsch { warnung: Some(p), ..Default::default() }).unwrap();
+            assert_eq!(l.letzter()[6..10], [1, 7, 1, roh]);
+        }
+    }
+
+    #[test]
+    fn stufen() {
+        let s = Stufen::aus(&[800, 1600], 1).unwrap();
+        assert_eq!(s.mit_zahl(4, 5000).werte(), [800, 1600, 3200, 5000]);
+        assert_eq!(s.mit_zahl(1, 5000), Stufen::aus(&[800], 0).unwrap());
+        assert!(Stufen::aus(&[], 0).is_none() && Stufen::aus(&[800, 0], 0).is_none());
+        // Zu viele Stufen oder gar keine: lieber nichts zeigen als Unsinn
+        let mut a = [0u8; 80];
+        assert!(razer_stufen(&a).is_none());
+        a[2] = 6;
+        assert!(razer_stufen(&a).is_none());
+        // So antwortet eine echte DeathAdder V3 Pro; nach dem Schreiben können die Nummern ab 0 zählen
+        for ab in [0, 1] {
+            a[..24].copy_from_slice(&[1, 2, 3, ab, 1, 0x90, 1, 0x90, 0, 0, ab + 1, 3, 0x20, 3, 0x20, 0, 0, ab + 2, 4, 0xB0, 4, 0xB0, 0, 0]);
+            assert_eq!(razer_stufen(&a), Stufen::aus(&[400, 800, 1200], 1));
+        }
+        for p in WARNUNGEN {
+            assert_eq!((p * 255 / 100 * 100 + 127) / 255, p);
+        }
+        for m in RAZER_MEHR {
+            assert!(razer(m.0).dpi > 0);
+        }
+        let w = Wunsch { stufen: Some(s), hz: Some(500), ..Default::default() };
+        assert_eq!(w.ohne(&Werte { stufen: Some(s), ..Default::default() }), Wunsch { hz: Some(500), ..Default::default() });
+    }
+
+    /// Nur lesen, an der echten Maus: cargo test echte_razer -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn echte_razer() {
+        for g in RAZER {
+            let id = format!("{VORSATZ}1532:{:04x}", g.pid);
+            if hid_teile(&id).next().is_some() {
+                println!("{}: {:?}", g.name, Eingabe::neu(&id, g.name).and_then(|mut e| {
+                    let w = e.lesen();
+                    println!("Stufen roh: {:02x?}", razer_fragen(e.wege[0].as_ref(), g.mehr().0, 0x04, 0x86, 0x26, &[1]).map(|a| a[..40].to_vec()));
+                    w
+                }));
+            }
+        }
     }
 
     #[test]
@@ -1150,7 +1362,7 @@ mod tests {
         assert_eq!(v.len(), 1);
         let t = &v[0];
         assert_eq!((t.nr, t.name.as_deref(), t.art, t.hz.as_slice()), (2, Some("Logitech G305"), Art::Maus, &[125, 250, 500, 1000][..]));
-        assert_eq!(t.werte, Werte { akku: Some(64), laedt: false, dpi: Some(800), hz: Some(1000) });
+        assert_eq!(t.werte, Werte { akku: Some(64), laedt: false, dpi: Some(800), hz: Some(1000), ..Default::default() });
         assert_eq!(t.dpi, Dpi::Bereiche(vec![(200, 12000, 50)]));
         let Modell::Logitech { da, .. } = &m else { unreachable!() };
         da[0].setzen(&l, Some(1600), None).unwrap();
@@ -1181,7 +1393,7 @@ mod tests {
             vec![vec![1, 0, 0, 0, 0, 0, 0, 0], a]
         });
         let g = CORSAIR.iter().find(|g| g.0 == 0x1B66).unwrap();
-        assert_eq!(corsair_lesen(&l, g).unwrap(), Werte { akku: Some(73), laedt: false, dpi: Some(1500), hz: Some(1000) });
+        assert_eq!(corsair_lesen(&l, g).unwrap(), Werte { akku: Some(73), laedt: false, dpi: Some(1500), hz: Some(1000), ..Default::default() });
         corsair_setzen(&l, g, Some(1600), None).unwrap();
         assert_eq!(l.letzter()[..7], [0, 9, 1, 0x22, 0, 0x40, 6]);
         corsair_setzen(&l, g, None, Some(500)).unwrap();

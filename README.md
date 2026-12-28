@@ -72,7 +72,7 @@ The ROG Azoth display works without Armoury Crate: live temperatures and load, c
 
 - **Graphics card:** temperature, load, power and fan speed at a glance. On NVIDIA you can also set the fans, fixed or by your own curve, and the power limit. When it gets hot, Frostwave always speeds them up, and the card takes over again when Frostwave closes.
 - **Overclocking:** core and memory clock, temperature limit and maximum clock, on AMD and Intel also voltage, as far as the driver allows. You unlock it first. After a crash, Frostwave never reapplies anything by itself.
-- **Mouse and keyboard:** battery, DPI and polling rate without the vendor's software. Nothing changes until you confirm it with a click.
+- **Mouse and keyboard:** battery, DPI and polling rate without the vendor's software. Many Razer mice also get their up to five DPI stages, which you switch with the button on the mouse, plus sleep timer and low battery alert. Nothing changes until you confirm it with a click.
 
 All of this is new and not yet tested on real devices.
 
