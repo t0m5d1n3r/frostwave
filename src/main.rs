@@ -865,7 +865,7 @@ fn bild_ausgeben(datei: &str, seite: usize, skin: usize, hoehe: usize, einzeln: 
             let bereich = |min, max, schritt, normal, einheit| Some(uebertakten::Spielraum { min, max, schritt, normal, einheit });
             a.status.grafik = Some(kern::Grafikstand {
                 werte: grafik::Werte { temperatur: Some(52), auslastung: Some(23), takt: Some(1695), speichertakt: Some(9751), watt: Some(118), leistung: None, speicher: Some((5210, 24576)), luefter: Some(38), upm: Some(1120) },
-                grenzen: grafik::Grenzen { luefter: 2, prozent: (30, 100), leistung: Some((350_000, 100_000, 400_000)), takt: [bereich(-1000, 1000, 5, 0, "MHz"), bereich(-2000, 6000, 50, 0, "MHz"), None, bereich(-18, 8, 1, 83, "°C")], hoechstens: Some((700, 2100)), ..Default::default() },
+                grenzen: grafik::Grenzen { luefter: 2, prozent: (30, 100), leistung: Some((350_000, 100_000, 400_000)), takt: [bereich(-1000, 1000, 5, 0, "MHz"), bereich(-1000, 3000, 25, 0, "MHz"), None, bereich(-18, 8, 1, 83, "°C")], hoechstens: Some((700, 2100)), ..Default::default() },
                 soll: Some(38),
             });
             if std::env::args().any(|x| x == "--takt") {

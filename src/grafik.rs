@@ -245,6 +245,9 @@ impl Nvml {
         (unsafe { self.schwelle?(self.karte, art, &mut t) } == 0).then_some(t)
     }
 }
+/// NVML zählt den Speichertakt doppelt so hoch wie MSI Afterburner und die eigene Anzeige des Takts (NVIDIA-Forum, Thema
+/// 239428, für Windows und Linux). Nach außen gilt überall die Zählweise von Afterburner.
+const SPEICHER_FAKTOR: i32 = 2;
 const VERSATZ_VERSION: u32 = size_of::<Versatz>() as u32 | 1 << 24;
 // nvmlTemperatureThresholds_t
 const ZIEL_MIN: u32 = 4;
@@ -265,8 +268,9 @@ impl Stellwerk for Nvml {
     fn bereich(&self, s: Stell) -> Option<Spielraum> {
         match s {
             Stell::Kern | Stell::Speicher => {
-                let (art, schritt) = if s == Stell::Kern { (0, 5) } else { (2, 50) };
+                let (art, schritt, f) = if s == Stell::Kern { (0, 5, 1) } else { (2, 25, SPEICHER_FAKTOR) };
                 let (_, min, max) = self.versatz(art)?;
+                let (min, max) = (min / f, max / f);
                 (min <= 0 && max >= 0 && min < max).then_some(Spielraum { min, max, schritt, normal: 0, einheit: "MHz" })
             }
             // Nur über nicht dokumentierte Befehle möglich
@@ -282,7 +286,7 @@ impl Stellwerk for Nvml {
     fn lesen(&self, s: Stell) -> Option<i32> {
         match s {
             Stell::Kern => Some(self.versatz(0)?.0),
-            Stell::Speicher => Some(self.versatz(2)?.0),
+            Stell::Speicher => Some(self.versatz(2)?.0 / SPEICHER_FAKTOR),
             Stell::Spannung => None,
             Stell::Temperatur => Some(self.schwelle(ZIEL_JETZT)? - temperatur_vorgabe()?),
         }
@@ -291,7 +295,7 @@ impl Stellwerk for Nvml {
         let k = self.karte;
         let f = match s {
             Stell::Kern | Stell::Speicher => {
-                let art = if s == Stell::Kern { 0 } else { 2 };
+                let (art, wert) = if s == Stell::Kern { (0, wert) } else { (2, wert * SPEICHER_FAKTOR) };
                 let mut v = Versatz { version: VERSATZ_VERSION, art, zustand: 0, jetzt: wert, min: 0, max: 0 };
                 match (self.versatz_setzen, self.versatz_alt[art as usize / 2].2) {
                     (Some(f), alt) => match (unsafe { f(k, &mut v) }, alt) {
@@ -521,14 +525,15 @@ impl Karte {
     }
 
     /// Stellt einen Wert und liest ihn zurück. 0 ist die Vorgabe.
-    pub fn takt_setzen(&self, s: Stell, wert: i32) -> Ergebnis<Option<i32>> {
-        let Some(w) = self.stellwerk().filter(|_| self.grenzen.takt[s as usize].is_some()) else { return Ok(None) };
+    pub fn takt_setzen(&self, s: Stell, wert: i32) -> Ergebnis<()> {
+        let Some(w) = self.stellwerk().filter(|_| self.grenzen.takt[s as usize].is_some()) else { return Ok(()) };
         w.setzen(s, wert)?;
-        let ist = w.lesen(s);
-        if wert != 0 && ist == Some(0) {
+        // Manche NVIDIA-Treiber nehmen den Takt an, melden aber weiter 0
+        let stumm = matches!(self.quelle, Quelle::Nvidia(_)) && s != Stell::Temperatur;
+        if wert != 0 && !stumm && w.lesen(s) == Some(0) {
             return Err(tf!("{}: Die Karte hat den Wert nicht angenommen", "{}: the card did not accept the value", s.name()));
         }
-        Ok(ist)
+        Ok(())
     }
 
     /// Höchster Kerntakt; 0 hebt die Grenze auf

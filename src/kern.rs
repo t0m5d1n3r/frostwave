@@ -1263,7 +1263,7 @@ impl Uebernommen {
         let mut ergebnis = Ok(());
         for s in STELLEN.into_iter().filter(|s| self.hat(teil(*s))).collect::<Vec<_>>() {
             match karte.takt_setzen(s, 0) {
-                Ok(_) => self.merken(teil(s), false),
+                Ok(()) => self.merken(teil(s), false),
                 Err(e) => ergebnis = ergebnis.and(Err(e)),
             }
         }
@@ -1339,7 +1339,8 @@ fn takt_regeln(k: &Kern, karte: &Karte, steuern: bool, blockiert: bool, hat: &mu
             if neu.hoechstens == 0 {
                 hat.merken(HOECHSTTAKT, false);
             }
-            *ist = Some((neu, STELLEN.map(|s| karte.takt_lesen(s))));
+            // Meldet der Treiber einen Wert gar nicht, lässt er sich auch nicht überwachen
+            *ist = Some((neu, STELLEN.map(|s| karte.takt_lesen(s).filter(|w| *w != 0))));
             let mut werte: Vec<String> = STELLEN.into_iter().filter(|s| neu.wert(*s) != 0).map(|s| format!("{} {:+} {}", s.name(), neu.wert(s), karte.grenzen.takt[s as usize].map_or("", |b| b.einheit))).collect();
             if neu.hoechstens > 0 {
                 werte.push(tf!("höchstens {} MHz", "at most {} MHz", neu.hoechstens));

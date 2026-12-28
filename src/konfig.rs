@@ -111,6 +111,8 @@ pub enum Luefterart {
 #[serde(default, rename_all = "PascalCase")]
 pub struct Taktung {
     pub kern: i32,
+    /// MHz wie in MSI Afterburner. Der frühere Schlüssel „Speicher“ zählte bei NVIDIA doppelt und gilt nicht mehr.
+    #[serde(rename = "SpeicherMhz")]
     pub speicher: i32,
     pub spannung: i32,
     pub temperatur: i32,

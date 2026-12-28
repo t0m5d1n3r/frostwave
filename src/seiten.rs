@@ -684,7 +684,7 @@ impl Ansicht {
         y += 42.0;
         self.geaendert |= ui.schalter(id("takt-start", 0), r(c.x, y, c.b, 34.0), tx("Beim Start von Frostwave wieder anwenden", "Apply again when Frostwave starts"), &mut self.k.grafik.takt_beim_start);
         let tipp = if grenzen.hoechstens.is_some() {
-            tx("In kleinen Schritten erhöhen und jedes Mal im Spiel testen. Kühler und leiser: Kerntakt etwas erhöhen und zugleich begrenzen, dann braucht die Karte für denselben Takt weniger Spannung. Beim Beenden gelten wieder die Werte ab Werk.", "Increase in small steps and test in a game each time. Cooler and quieter: raise the core clock a little and limit it at the same time, so the card needs less voltage for the same clock. Factory settings return when Frostwave closes.")
+            tx("In kleinen Schritten erhöhen und jedes Mal im Spiel testen. Kühler und leiser: Kerntakt etwas erhöhen und zugleich begrenzen, dann braucht die Karte für denselben Takt weniger Spannung. Der Speichertakt zählt wie in MSI Afterburner. Beim Beenden gelten wieder die Werte ab Werk.", "Increase in small steps and test in a game each time. Cooler and quieter: raise the core clock a little and limit it at the same time, so the card needs less voltage for the same clock. Memory clock counts as in MSI Afterburner. Factory settings return when Frostwave closes.")
         } else {
             tx("In kleinen Schritten erhöhen und jedes Mal im Spiel testen. Beim Beenden gelten wieder die Werte ab Werk.", "Increase in small steps and test in a game each time. Factory settings return when Frostwave closes.")
         };
