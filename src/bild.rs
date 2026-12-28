@@ -1,8 +1,9 @@
 //! Eigenes Bild als Skin: einlesen, passend zuschneiden oder auffüllen und die Farben der Oberfläche daraus ableiten.
 
 use crate::sprache::tf;
-use crate::{effekte::Farbe, film::{self, Film}};
+use crate::effekte::Farbe;
 use std::path::Path;
+use tempo::{film::{self, Film}, flaeche::{aus_bytes, fortsetzen, kanaele}};
 use windows::{
     core::{w, Interface, Result, HSTRING, PCWSTR},
     Win32::{
@@ -119,7 +120,7 @@ unsafe fn lesen(quelle: &IWICBitmapSource, ausschnitt: Option<WICRect>) -> Resul
     }
     let mut p = vec![0u8; b as usize * h as usize * 4];
     bgr.CopyPixels(ausschnitt.as_ref().map_or(std::ptr::null(), |a| a), b * 4, &mut p)?;
-    Ok(Punkte(p.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], 255])).collect(), b as usize, h as usize))
+    Ok(Punkte(aus_bytes(&p), b as usize, h as usize))
 }
 
 /// Fotos vom Handy sind oft gedreht abgelegt und tragen nur einen Vermerk, wie herum sie gehören.
@@ -164,7 +165,7 @@ pub fn importieren(quelle: &Path, ziel: &Path) -> std::result::Result<Befund, St
             r.GetSize(&mut b, &mut h)?;
             let mut p = vec![0u8; b as usize * h as usize * 4];
             r.CopyPixels(std::ptr::null(), b * 4, &mut p)?;
-            Punkte(p.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], 255])).collect(), b as usize, h as usize)
+            Punkte(aus_bytes(&p), b as usize, h as usize)
         };
         jpeg_schreiben(wic, ziel, &p, b as u32, h as u32)?;
         let (aktiv, akzent, hell) = farben(&p);
@@ -237,14 +238,9 @@ pub fn hintergrund(datei: &Path, wunsch: usize, fenster: (u32, u32), nav: u32) -
         }
         // Rand: stark verkleinert, geglättet und wieder vergrößert ergibt eine weiche Fortsetzung der Farben
         let klein = (24.0, (24.0 * h / w).round().max(4.0));
-        let weich = glaetten(&fuellen(klein.0, klein.1)?);
         let (fw, fh) = (fenster.0 as usize, fenster.1 as usize);
-        let mut aus = Vec::with_capacity(fw * fh);
-        for y in 0..fh {
-            for x in 0..fw {
-                aus.push(abtasten(&weich, x as f64 / w, y as f64 / h, 0.62));
-            }
-        }
+        let Punkte(p, kb, kh) = fuellen(klein.0, klein.1)?;
+        let mut aus = fortsetzen(p, (kb, kh), (fw, fh), 0.62);
         // Das Bild selbst mittig in die Fläche rechts der Navigation, wenn es dort ganz hineinpasst
         let platz = w - nav as f64;
         let f = (w / qb).min(h / qh);
@@ -259,41 +255,6 @@ pub fn hintergrund(datei: &Path, wunsch: usize, fenster: (u32, u32), nav: u32) -
         Ok(aus)
     })
     .ok()
-}
-
-fn kanaele(c: u32) -> [f64; 3] {
-    [(c >> 16 & 255) as f64, (c >> 8 & 255) as f64, (c & 255) as f64]
-}
-fn punkt(k: [f64; 3]) -> u32 {
-    0xFF00_0000 | (k[0] as u32) << 16 | (k[1] as u32) << 8 | k[2] as u32
-}
-
-fn glaetten(p: &Punkte) -> Punkte {
-    let (b, h) = (p.1 as i32, p.2 as i32);
-    let an = |x: i32, y: i32| kanaele(p.0[(y.clamp(0, h - 1) * b + x.clamp(0, b - 1)) as usize]);
-    let mut aus = Vec::with_capacity(p.0.len());
-    for y in 0..h {
-        for x in 0..b {
-            let mut s = [0.0; 3];
-            for (dx, dy) in (-2..=2).flat_map(|dy| (-2..=2).map(move |dx| (dx, dy))) {
-                let k = an(x + dx, y + dy);
-                (0..3).for_each(|i| s[i] += k[i] / 25.0);
-            }
-            aus.push(punkt(s));
-        }
-    }
-    Punkte(aus, p.1, p.2)
-}
-
-fn abtasten(p: &Punkte, x: f64, y: f64, hell: f64) -> u32 {
-    let (x, y) = ((x * p.1 as f64 - 0.5).clamp(0.0, p.1 as f64 - 1.001), (y * p.2 as f64 - 0.5).clamp(0.0, p.2 as f64 - 1.001));
-    let (ix, iy, fx, fy) = (x as usize, y as usize, x.fract(), y.fract());
-    let (a, b, c, d) = (kanaele(p.0[iy * p.1 + ix]), kanaele(p.0[iy * p.1 + ix + 1]), kanaele(p.0[(iy + 1) * p.1 + ix]), kanaele(p.0[(iy + 1) * p.1 + ix + 1]));
-    let mut k = [0.0; 3];
-    for i in 0..3 {
-        k[i] = ((a[i] * (1.0 - fx) + b[i] * fx) * (1.0 - fy) + (c[i] * (1.0 - fx) + d[i] * fx) * fy) * hell;
-    }
-    punkt(k)
 }
 
 fn leuchtkraft(c: Farbe) -> f64 {
@@ -367,6 +328,7 @@ fn farben(p: &[u32]) -> (Farbe, Farbe, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tempo::flaeche::punkt;
 
     fn testbild(b: usize, h: usize) -> Vec<u32> {
         // Dunkelblau, oben ein roter Balken

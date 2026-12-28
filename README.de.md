@@ -23,7 +23,7 @@
 
 <h2 align="center">Dein PC weiß, wann du spielst. Deine Kühlung jetzt auch.</h2>
 
-**Startest du ein Spiel, drehen Lüfter und Pumpe auf. Hörst du auf, wird dein PC wieder leise.** Das macht Frostwave von allein. Dazu regelt und übertaktet es deine Grafikkarte, stellt Maus und Tastatur ein, lässt einen Lichteffekt über deine Geräte laufen und bringt dein eigenes GIF auf die Tastatur. Alles in einem einzigen Programm mit 2,2 MB.
+**Startest du ein Spiel, drehen Lüfter und Pumpe auf. Hörst du auf, wird dein PC wieder leise.** Das macht Frostwave von allein. Dazu regelt und übertaktet es deine Grafikkarte, stellt Maus und Tastatur ein, lässt einen Lichteffekt über deine Geräte laufen und bringt dein eigenes GIF auf die Tastatur. Alles in einem einzigen Programm mit 1,6 MB.
 
 ## Warum Frostwave
 
@@ -32,9 +32,9 @@
 | 🎮 **Reagiert auf Spiele, nicht nur auf Hitze** | Die Kühlung zieht an, sobald das Spiel startet. Kein Profil von Hand umschalten. |
 | 🧹 **Ein Programm statt drei** | Auf dem PC, für den es entstand, hat es L-Connect 3, AI Suite 3 und Armoury Crate ersetzt. |
 | 🌊 **Eine Welle, viele Marken** | Lian-Li-Lüfter, ASUS-Mainboard, G.Skill-RAM und ROG-Tastatur laufen im Takt. OpenRGB bringt weitere dazu. |
-| 🚀 **Grafikkarte im Griff** | Leistungsgrenze, Takt und Temperaturgrenze für NVIDIA, AMD und Intel, bei NVIDIA auch die Lüfter. Neu und noch nicht an echter Hardware erprobt. |
-| 🖱️ **Maus und Tastatur ohne Herstellersoftware** | Akku, DPI und Abtastrate für Razer, Logitech, Corsair, ASUS und ältere SteelSeries-Mäuse, je nach Gerät. Ebenfalls neu und noch nicht erprobt. |
-| 🪶 **Kaum zu bemerken** | In Rust geschrieben. Etwa 1 % des Prozessors, während du spielst. |
+| 🚀 **Grafikkarte im Griff** | Leistungsgrenze, Takt und Temperaturgrenze für NVIDIA, AMD und Intel, bei NVIDIA auch die Lüfter. Neu: Die Messwerte sind an einer RTX 3090 getestet, das Verstellen noch nicht. |
+| 🖱️ **Maus und Tastatur ohne Herstellersoftware** | Akku, DPI und Abtastrate für Razer, Logitech, Corsair, ASUS und ältere SteelSeries-Mäuse, je nach Gerät. Ebenfalls neu: Das Auslesen ist an einer DeathAdder V3 Pro getestet, das Verstellen noch nicht. |
+| 🪶 **Kaum zu bemerken** | In Rust geschrieben. Weniger als 1 % des Prozessors und rund 3 MB Arbeitsspeicher im Hintergrund, während auf allen Geräten das Licht läuft. |
 | 🔒 **Lässt Windows in Ruhe** | Installiert keinen Treiber und keinen Dienst. |
 | 🔎 **Findet selbst, was noch fehlt** | Frostwave listet auf, was es noch nicht steuern kann, und schreibt einen Bericht, damit es eingebaut werden kann. |
 | 📴 **Geht nie ins Internet** | Kein Konto, kein Datensammeln, keine Werbung. Der Code ist offen, du kannst es nachprüfen. |
@@ -74,7 +74,7 @@ Das Display der ROG Azoth läuft ohne Armoury Crate: Temperaturen und Auslastung
 - **Übertakten:** Kern- und Speichertakt, Temperaturgrenze und Höchsttakt, bei AMD und Intel auch die Spannung, soweit der Treiber es erlaubt. Du schaltest es erst frei. Nach einem Absturz wendet Frostwave nichts von allein wieder an.
 - **Maus und Tastatur:** Akkustand, DPI und Abtastrate ohne das Programm des Herstellers. Bei vielen Razer-Mäusen auch die bis zu fünf DPI-Stufen, die du an der Maus umschaltest, dazu Ruhezustand und Akkuwarnung. Geändert wird nur, was du mit einem Klick bestätigst.
 
-Das alles ist neu und noch nicht an echten Geräten erprobt.
+Das alles ist neu. Getestet sind bisher die Messwerte einer RTX 3090 und einer Razer DeathAdder V3 Pro. Das Verstellen von Lüftern, Leistungsgrenze, Takt und Mauswerten ist eingebaut, aber noch nicht an echten Geräten bestätigt.
 
 ### Sieht nach dir aus
 
@@ -138,7 +138,7 @@ Mit deinem Bericht lässt sich prüfen, ob und wie dein Gerät eingebaut werden 
 | 🧪 | NVIDIA-Grafikkarten aller Marken mit eigenen Lüftern | Messwerte, Lüfter, Leistungsgrenze, Übertakten | Über OpenRGB | Ja, die Lüfter regelt zunächst die Karte |
 | 🧪 | Grafikkarten von AMD und Intel | Messwerte; Leistungsgrenze und Übertakten, wenn der Treiber es anbietet | Über OpenRGB | Ja |
 
-**Mäuse und Tastaturen** (🧪, alle noch nicht an echten Geräten getestet)
+**Mäuse und Tastaturen** (🧪, das Verstellen ist noch nicht an echten Geräten getestet; das Auslesen ist es an der DeathAdder V3 Pro)
 
 | Marke | Akku | DPI | Abtastrate | Umfang |
 |---|:-:|:-:|:-:|---|
@@ -161,10 +161,11 @@ Mit deinem Bericht lässt sich prüfen, ob und wie dein Gerät eingebaut werden 
 
 | Gemessen auf dem Entwicklungs-PC | |
 |---|---|
-| Installer und Programm in einer Datei | **2,2 MB** |
+| Installer und Programm in einer Datei | **1,6 MB** |
 | Fenster öffnen | **0,2 bis 0,4 s**, bei Neo-City etwa 1 s |
-| Arbeitsspeicher mit offenem Fenster | **etwa 55 MB** |
-| Prozessor bei einer Welle auf allen Geräten während eines Spiels | **etwa 1 %** der Gesamtleistung (8 Threads) |
+| Arbeitsspeicher im Hintergrund | **etwa 3 MB**, bevor das Fenster zum ersten Mal offen war |
+| Arbeitsspeicher mit offenem Fenster | **etwa 60 MB** |
+| Prozessor bei einer Welle auf allen Geräten | **etwa 0,7 %** der Gesamtleistung (8 Threads) |
 
 ## Fragen und Antworten
 

@@ -2,7 +2,7 @@
 
 use crate::sprache::{tf, tx};
 use crate::{effekte::{aehnlich, dimmen, ge, Farbe, GeraeteEffekt}, konfig::Licht, system::*};
-use std::{cell::Cell, thread::sleep, time::{Duration, Instant}};
+use std::{cell::{Cell, RefCell}, thread::sleep, time::{Duration, Instant}};
 
 /// Portzugriff; im Test durch einen nachgebauten Bus ersetzt.
 pub trait Ports: Send {
@@ -43,6 +43,10 @@ struct Smbus {
     sperre: Sperre,
     /// Zuletzt gesetzte Adresse; der Controller behält sie, solange niemand anders den Bus benutzt.
     adresse: Cell<Option<u8>>,
+    /// Was im Blockpuffer des Controllers liegt. Jeder Portzugriff kostet rund 45 µs, ein Block allein 24 davon.
+    puffer: RefCell<Vec<u8>>,
+    /// Bleibt der Puffer nach dem Senden erhalten? Dann reicht für dasselbe Bild auf dem nächsten Modul ein neuer Start.
+    behaelt: Cell<bool>,
 }
 
 fn led_adresse(geraet: u8) -> bool {
@@ -51,7 +55,7 @@ fn led_adresse(geraet: u8) -> bool {
 
 impl Smbus {
     fn neu(ports: Box<dyn Ports>) -> Smbus {
-        Smbus { ports, wecker: Wecker::neu(), sperre: Sperre::neu(if cfg!(test) { "Frostwave.Test" } else { r"Global\Access_SMBUS.HTP.Method" }), adresse: Cell::new(None) }
+        Smbus { ports, wecker: Wecker::neu(), sperre: Sperre::neu(if cfg!(test) { "Frostwave.Test" } else { r"Global\Access_SMBUS.HTP.Method" }), adresse: Cell::new(None), puffer: Default::default(), behaelt: Cell::new(false) }
     }
     fn ein(&self, r: u16) -> Ergebnis<u8> {
         self.ports.ein(BASIS + r)
@@ -64,6 +68,7 @@ impl Smbus {
     fn exklusiv<T>(&self, arbeit: impl FnOnce() -> Ergebnis<T>) -> Ergebnis<T> {
         let _gesperrt = self.sperre.nehmen(3000).ok_or(tx("Der SMBus ist durch ein anderes Programm belegt", "The SMBus is in use by another program"))?;
         self.adresse.set(None);
+        self.puffer.borrow_mut().clear();
         let s = self.ein(STATUS)?;
         if s == 0xFF {
             return Err(tx("Der SMBus-Controller antwortet nicht", "The SMBus controller is not responding").into());
@@ -117,8 +122,13 @@ impl Smbus {
             Art::Block => {
                 self.aus(DATEN0, daten.len() as u8)?;
                 self.ein(STEUERUNG)?; // setzt den Schreibzeiger des Blockpuffers zurück
-                for &b in daten {
-                    self.aus(BLOCKDATEN, b)?;
+                let mut puffer = self.puffer.borrow_mut();
+                if !self.behaelt.get() || *puffer != daten {
+                    puffer.clear();
+                    for &b in daten {
+                        self.aus(BLOCKDATEN, b)?;
+                    }
+                    puffer.extend(daten);
                 }
             }
             _ if !lesen => {
@@ -182,9 +192,28 @@ struct Modul {
     leds: usize,
     farbregister: u16,
 }
+impl Modul {
+    /// Die direkten Farben liegen bei der neueren Controllergeneration ab 8100, bei der älteren ab 8000
+    fn direkt(&self) -> u16 {
+        if self.farbregister == 0x8160 { 0x8100 } else { 0x8000 }
+    }
+    /// Reihenfolge der Controller: Rot, Blau, Grün
+    fn daten(&self, rgb: &[u8]) -> Vec<u8> {
+        (0..self.leds).map(|i| i * LEDS_JE_MODUL / self.leds * 3).flat_map(|q| [rgb[q], rgb[q + 2], rgb[q + 1]]).collect()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kurzweg {
+    Offen,
+    Geht,
+    GehtNicht,
+}
 
 pub struct RamLicht {
     bus: Smbus,
+    /// Dürfen Module mit gleichem Bild den Blockpuffer teilen? Das zeigt sich erst am Gerät.
+    pub kurzweg: Kurzweg,
     module: Vec<Modul>,
     /// Zuletzt gezeigtes Bild im Direktbetrieb, leer = Module spielen selbst
     bild: Vec<u8>,
@@ -192,7 +221,7 @@ pub struct RamLicht {
 
 impl RamLicht {
     pub fn neu(ports: Box<dyn Ports>) -> Ergebnis<RamLicht> {
-        let mut r = RamLicht { bus: Smbus::neu(ports), module: vec![], bild: vec![] };
+        let mut r = RamLicht { bus: Smbus::neu(ports), kurzweg: Kurzweg::Offen, module: vec![], bild: vec![] };
         r.module = r.bus.exklusiv(|| {
             r.adressen_verteilen()?;
             r.erkennen()
@@ -283,22 +312,55 @@ impl RamLicht {
             return Ok(());
         }
         let erstes = self.bild.len() != rgb.len();
-        self.bus.exklusiv(|| {
-            for m in &self.module {
-                if erstes {
+        let pruefen = self.kurzweg == Kurzweg::Offen && !erstes && self.module.len() > 1;
+        self.bus.behaelt.set(self.kurzweg == Kurzweg::Geht || pruefen);
+        self.kurzweg = self.bus.exklusiv(|| {
+            if erstes {
+                for m in &self.module {
                     self.schreiben(m.adresse, 0x8020, 1)?;
                     self.schreiben(m.adresse, 0x80A0, 1)?;
                 }
-                // Reihenfolge der Controller: Rot, Blau, Grün
-                let daten: Vec<u8> = (0..m.leds).map(|i| i * LEDS_JE_MODUL / m.leds * 3).flat_map(|q| [rgb[q], rgb[q + 2], rgb[q + 1]]).collect();
-                // Die direkten Farben liegen bei der neueren Controllergeneration ab 8100, bei der älteren ab 8000
-                self.zeiger(m.adresse, if m.farbregister == 0x8160 { 0x8100 } else { 0x8000 })?;
-                self.bus.schreiben(m.adresse, Art::Block, 0x03, &daten)?;
             }
-            Ok(())
+            self.bild_senden(rgb)?;
+            if !pruefen {
+                return Ok(self.kurzweg);
+            }
+            let ergebnis = self.bild_pruefen(rgb)?;
+            if ergebnis == Kurzweg::GehtNicht {
+                self.bus.behaelt.set(false);
+                self.bild_senden(rgb)?;
+            }
+            Ok(ergebnis)
         })?;
         self.bild = rgb.to_vec();
         Ok(())
+    }
+
+    fn bild_senden(&self, rgb: &[u8]) -> Ergebnis<()> {
+        for m in &self.module {
+            self.zeiger(m.adresse, m.direkt())?;
+            self.bus.schreiben(m.adresse, Art::Block, 0x03, &m.daten(rgb))?;
+        }
+        Ok(())
+    }
+
+    /// Liest zurück, was in den Modulen ab dem zweiten steht. Es zählen nur Werte, die sich gerade geändert haben;
+    /// sind es zu wenige, entscheidet erst ein späteres Bild.
+    fn bild_pruefen(&self, rgb: &[u8]) -> Ergebnis<Kurzweg> {
+        const PROBEN: usize = 6;
+        for m in &self.module[1..] {
+            let (alt, neu) = (m.daten(&self.bild), m.daten(rgb));
+            let anders: Vec<usize> = (0..neu.len()).filter(|&i| alt[i] != neu[i]).collect();
+            if anders.len() < PROBEN {
+                return Ok(Kurzweg::Offen);
+            }
+            for i in anders.iter().step_by(anders.len() / PROBEN).copied() {
+                if self.lesen(m.adresse, m.direkt() + i as u16)? != neu[i] {
+                    return Ok(Kurzweg::GehtNicht);
+                }
+            }
+        }
+        Ok(Kurzweg::Geht)
     }
 
     /// Lässt die Module einen eigenen Effekt spielen.
@@ -341,26 +403,34 @@ mod tests {
         module: Vec<(u8, u8, u16, HashMap<u16, u8>)>, // Adresse, Steckplatz, Zeiger, Register
         fremd: Vec<u8>,
         geschrieben: Vec<u8>,
+        /// Controller, der seinen Blockpuffer beim Senden verliert
+        vergisst: bool,
+        neu_ab: bool,
+        zugriffe: usize,
     }
     struct Sim(Arc<Mutex<Bus>>);
     impl Ports for Sim {
         fn ein(&self, port: u16) -> Ergebnis<u8> {
             let mut b = self.0.lock().unwrap();
-            if port == 0xB02 {
-                b.block.clear();
-            }
+            b.zugriffe += 1;
+            // Setzt nur den Zeiger zurück; erst das nächste Byte überschreibt den Puffer
+            b.neu_ab |= port == 0xB02;
             Ok(*b.reg.get(&port).unwrap_or(&0))
         }
         fn aus(&self, port: u16, wert: u8) -> Ergebnis<()> {
             let mut b = self.0.lock().unwrap();
+            b.zugriffe += 1;
             match port {
                 0xB00 => { b.reg.insert(port, 0); }
-                0xB07 => b.block.push(wert),
+                0xB07 => {
+                    if std::mem::take(&mut b.neu_ab) { b.block.clear(); }
+                    b.block.push(wert);
+                }
                 0xB02 => {
                     let r = |p: u16| *b.reg.get(&p).unwrap_or(&0);
                     let (a, lesen, befehl, d0, d1) = (r(0xB04) >> 1, r(0xB04) & 1 == 1, r(0xB03), r(0xB05), r(0xB06));
                     if !lesen { b.geschrieben.push(a); }
-                    let (mut da, mut antwort, block) = (b.fremd.contains(&a), 0, b.block.clone());
+                    let (mut da, mut antwort, block, vergisst) = (b.fremd.contains(&a), 0, b.block.clone(), b.vergisst);
                     for m in b.module.iter_mut().filter(|m| m.0 == a) {
                         da = true;
                         match (wert & 0x1C, lesen, befehl) {
@@ -372,10 +442,11 @@ mod tests {
                                 // Nur das Modul im gewählten Steckplatz übernimmt die neue Adresse
                                 if m.2 == 0x80F9 && m.3.get(&0x80F8) == Some(&m.1) { m.0 = d0 >> 1; }
                             }
-                            (0x14, false, 3) => { assert_eq!(block.len(), d0 as usize); for x in &block { m.3.insert(m.2, *x); m.2 += 1; } }
+                            (0x14, false, 3) => { if !vergisst { assert_eq!(block.len(), d0 as usize); } for x in &block { m.3.insert(m.2, *x); m.2 += 1; } }
                             _ => {}
                         }
                     }
+                    if b.vergisst && wert & 0x1C == 0x14 { b.block.fill(0); }
                     b.reg.insert(0xB05, antwort);
                     b.reg.insert(0xB00, if da { 2 } else { 4 });
                 }
@@ -400,6 +471,35 @@ mod tests {
             assert_eq!(&farben[..6], [1, 3, 2, 4, 6, 5]);
         }
         assert!(b.geschrieben.iter().all(|&a| led_adresse(a) && a != 0x3A), "an fremde Geräte geschrieben");
+    }
+
+    #[test]
+    fn gleiches_bild_nur_einmal_uebertragen() {
+        for vergisst in [false, true] {
+            let bus = Arc::new(Mutex::new(Bus { vergisst, ..Default::default() }));
+            bus.lock().unwrap().module = (0..4).map(|p| (0x77, p, 0, HashMap::new())).collect();
+            let mut r = RamLicht::neu(Box::new(Sim(bus.clone()))).unwrap();
+            let bild = |n: u8| (0..24).map(|i| i * 3 + n).collect::<Vec<u8>>();
+            r.bild(&bild(1)).unwrap();
+            assert_eq!(r.kurzweg, Kurzweg::Offen);
+            // Zu wenig Unterschied für ein Urteil
+            let mut fast = bild(1);
+            fast[0] += 1;
+            r.bild(&fast).unwrap();
+            assert_eq!(r.kurzweg, Kurzweg::Offen);
+            for n in 2..6 {
+                bus.lock().unwrap().zugriffe = 0;
+                r.bild(&bild(n)).unwrap();
+                assert_eq!(r.kurzweg, if vergisst { Kurzweg::GehtNicht } else { Kurzweg::Geht });
+                let b = bus.lock().unwrap();
+                for m in &b.module {
+                    assert_eq!((m.3[&0x8100], m.3[&0x8101], m.3[&0x8117]), (n, 6 + n, 66 + n), "Modul {:02X}", m.0);
+                }
+                if n > 2 {
+                    assert!(if vergisst { b.zugriffe > 140 } else { b.zugriffe < 90 }, "{} Zugriffe", b.zugriffe);
+                }
+            }
+        }
     }
 
     #[test]

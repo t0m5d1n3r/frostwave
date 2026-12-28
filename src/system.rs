@@ -57,6 +57,8 @@ extern "system" {
     fn OpenProcess(rechte: u32, erben: i32, pid: u32) -> Handle;
     fn QueryFullProcessImageNameW(h: Handle, flags: u32, name: *mut u16, n: *mut u32) -> i32;
     fn GetLastError() -> u32;
+    fn GetCurrentProcess() -> Handle;
+    fn SetProcessWorkingSetSize(h: Handle, min: usize, max: usize) -> i32;
     fn GetLocalTime(t: *mut [u16; 8]);
     fn GlobalMemoryStatusEx(s: *mut [u32; 16]) -> i32;
     fn LoadLibraryExW(name: *const u16, h: Handle, flags: u32) -> Handle;
@@ -221,6 +223,12 @@ impl Wecker {
         self.stellen(us);
         Ereignis::eines(&[ereignis, &self.0], (us / 1000) as u32 + 1000) == Some(0)
     }
+}
+
+/// Gibt Windows den Arbeitsspeicher zurück, der nur zum Starten oder für das Fenster gebraucht wurde. Was doch noch
+/// nötig ist, holt Windows beim nächsten Zugriff von selbst wieder.
+pub fn speicher_zurueckgeben() {
+    unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
 }
 
 /// Systemweite Sperre, die sich mehrere Programme teilen.

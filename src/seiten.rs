@@ -43,6 +43,11 @@ pub enum Auftrag {
 }
 
 const SEITEN: [(&str, char); 8] = [("Übersicht", '\u{E80F}'), ("Kühlung", '\u{E9CA}'), ("Licht", '\u{E793}'), ("Spiele", '\u{E7FC}'), ("System", '\u{E713}'), ("Tastatur", '\u{E765}'), ("Grafikkarte", '\u{E7F4}'), ("Eingabegeräte", '\u{E962}')];
+/// Namen der mitgelieferten Animationen, in der Reihenfolge von `film::eigene`
+fn filmnamen() -> [&'static str; 6] {
+    [tx("Warp", "Warp"), tx("Puls", "Pulse"), tx("Datenregen", "Data rain"), tx("Equalizer", "Equaliser"), tx("Wellenfeld", "Wave field"), tx("Eiskristall", "Ice crystal")]
+}
+
 const GRAFIK: usize = 6;
 pub const EINGABE: usize = 7;
 /// Reihenfolge in der Navigation; System steht immer ganz unten
@@ -158,7 +163,7 @@ impl Ansicht {
     pub fn film_laden(&mut self, datei: &std::path::Path) -> Result<(), String> {
         let f = bild::filmbilder(datei, self.k.anzeige.fuellen)?;
         self.filme_bereit();
-        self.filme.truncate(film::namen().len());
+        self.filme.truncate(filmnamen().len());
         self.filme.push((datei.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned()), f));
         (self.film, self.film_quelle) = (self.filme.len() - 1, Some(datei.to_path_buf()));
         Ok(())
@@ -167,7 +172,7 @@ impl Ansicht {
         if !self.filme.is_empty() {
             return;
         }
-        self.filme = film::namen().iter().map(|n| n.to_string()).zip(film::eigene()).collect();
+        self.filme = filmnamen().iter().map(|n| n.to_string()).zip(film::eigene()).collect();
         // Zuletzt übertragen: eine mitgelieferte oder die eigene Datei von damals
         if let Some(f) = std::fs::read(self.kern.filmdatei()).ok().and_then(|d| Film::aus_daten(&d)) {
             self.film = self.filme.iter().position(|x| x.1 == f).unwrap_or_else(|| {
@@ -1379,7 +1384,7 @@ impl Ansicht {
         let c = ui.kasten(tx("Animation auswählen", "Choose an animation"), r(a.x, a.y, a.b, hoch));
         let b = (c.b + 14.0) / SPALTEN as f32;
         let kh = (b - 14.0) * film::H as f32 / film::B as f32;
-        for i in 0..=self.filme.len().min(film::namen().len() + 1) {
+        for i in 0..=self.filme.len().min(filmnamen().len() + 1) {
             let k = r(c.x + (i % SPALTEN) as f32 * b, c.y + (i / SPALTEN) as f32 * 98.0, b - 14.0, kh);
             let (heiss, klick) = ui.eigene(id("film", i), r(k.x, k.y, k.b, kh + 24.0));
             let gewaehlt = i == self.film && i < self.filme.len();
@@ -1407,7 +1412,7 @@ impl Ansicht {
         } else if ui.knopf(id("senden", 0), r(c.x, y, 230.0, 34.0), tx("Auf die Tastatur übertragen …", "Transfer to keyboard …"), true) {
             self.auftrag = Some(Auftrag::Uebertragen);
         }
-        let eigene = self.film >= film::namen().len();
+        let eigene = self.film >= filmnamen().len();
         if !laeuft && eigene {
             if ui.knopf(id("film-neu", 0), r(c.x + 240.0, y, 130.0, 34.0), tx("Andere Datei …", "Other file …"), false) {
                 self.auftrag = Some(Auftrag::Film);

@@ -1,7 +1,7 @@
 //! Schreibt Symbol, Manifest und Versionsangaben als .res-Datei, die der Linker direkt versteht.
 //! So braucht der Bau keinen Ressourcen-Compiler.
 
-#[path = "src/zeichen.rs"]
+#[path = "tempo/src/zeichen.rs"]
 mod zeichen;
 
 const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -67,6 +67,27 @@ fn version() -> Vec<u8> {
     ])
 }
 
+/// Das große Symbol als PNG; Windows versteht es so seit Vista, und es braucht nur einen Bruchteil des Platzes.
+fn png(n: usize, bgra: &[u8]) -> Vec<u8> {
+    let pruefsumme = |d: &[u8]| !d.iter().fold(!0u32, |c, b| (0..8).fold(c ^ *b as u32, |c, _| if c & 1 == 1 { c >> 1 ^ 0xEDB8_8320 } else { c >> 1 }));
+    let mut zeilen = vec![];
+    for z in bgra.chunks(n * 4) {
+        let rgba: Vec<u8> = z.chunks(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
+        // Filter „Sub“: nur der Unterschied zum Punkt links davon
+        zeilen.push(1);
+        zeilen.extend((0..rgba.len()).map(|i| rgba[i].wrapping_sub(if i < 4 { 0 } else { rgba[i - 4] })));
+    }
+    let mut aus = b"\x89PNG\r\n\x1a\n".to_vec();
+    let groesse = (n as u32).to_be_bytes();
+    for (art, daten) in [(b"IHDR", [&groesse[..], &groesse, &[8, 6, 0, 0, 0]].concat()), (b"IDAT", miniz_oxide::deflate::compress_to_vec_zlib(&zeilen, 10)), (b"IEND", vec![])] {
+        let teil = [&art[..], &daten].concat();
+        aus.extend((daten.len() as u32).to_be_bytes());
+        aus.extend(&teil);
+        aus.extend(pruefsumme(&teil).to_be_bytes());
+    }
+    aus
+}
+
 fn main() {
     let mut res = vec![];
     // Vorspann, an dem Linker das 32-Bit-Format erkennen
@@ -77,10 +98,13 @@ fn main() {
     for (i, &n) in groessen.iter().enumerate() {
         // Ein Bild im Symbolformat: Kopf, Zeilen von unten nach oben, leere Maske
         let mut b: Vec<u8> = [40, n as u32, 2 * n as u32, 1 | 32 << 16, 0, 0, 0, 0, 0, 0u32].iter().flat_map(|v| v.to_le_bytes()).collect();
-        for zeile in zeichen::punkte(n, zeichen::EIS, true).chunks(n * 4).rev() {
-            b.extend(zeile);
+        let punkte = zeichen::punkte(n, zeichen::EIS, true);
+        if n >= 256 {
+            b = png(n, &punkte);
+        } else {
+            punkte.chunks(n * 4).rev().for_each(|zeile| b.extend(zeile));
+            b.resize(b.len() + n.div_ceil(32) * 4 * n, 0);
         }
-        b.resize(b.len() + n.div_ceil(32) * 4 * n, 0);
         gruppe.extend([n as u8, n as u8, 0, 0, 1, 0, 32, 0]);
         gruppe.extend((b.len() as u32).to_le_bytes());
         gruppe.extend((i as u16 + 1).to_le_bytes());
@@ -94,5 +118,5 @@ fn main() {
     std::fs::write(&datei, res).unwrap();
     println!("cargo:rustc-link-arg-bins={}", datei.display());
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=src/zeichen.rs");
+    println!("cargo:rerun-if-changed=tempo/src/zeichen.rs");
 }

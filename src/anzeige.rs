@@ -50,7 +50,11 @@ impl Messgeraet {
                 Some(if n == 1 { last } else { takt })
             }
             3..=5 => {
-                let w = self.grafik.get_or_insert_with(Karte::neu).as_ref()?.werte();
+                // Die Temperatur kennt auch Windows; für Auslastung und Takt braucht es die ganze Karte
+                if n > 3 && self.grafik.as_ref().is_some_and(|k| k.as_ref().is_some_and(|k| k.sparsam)) {
+                    self.grafik = None;
+                }
+                let w = self.grafik.get_or_insert_with(if n == 3 { Karte::sparsam } else { Karte::neu }).as_ref()?.werte();
                 [w.temperatur, w.auslastung, w.takt][n - 3]
             }
             _ => speicher_belegt(),

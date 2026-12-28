@@ -1,7 +1,7 @@
 //! Animationen für das Display der ROG Azoth: 208 × 64 Punkte in 16 Graustufen. Sechs bringt Frostwave mit, dazu
 //! kommen eigene GIFs und Bilder. Aufbau der Daten nach rog-azoth-control (MIT) und azoth-nn.
 
-use crate::{material::{hash, norm}, sprache::tx};
+use crate::material::{hash, norm};
 use std::f32::consts::{PI, TAU};
 
 pub const B: usize = 208;
@@ -46,7 +46,6 @@ impl Film {
         Some(Film { bilder: d[2 + 2 * n..].chunks(BILD).map(|b| b.to_vec()).collect(), dauer })
     }
 
-    #[cfg(test)]
     pub fn laenge(&self) -> usize {
         self.bilder.len()
     }
@@ -90,10 +89,6 @@ pub fn einpassen(p: &[u32], b: usize, h: usize, fuellen: bool) -> Vec<u8> {
         let summe: u64 = (y0..y1).flat_map(|y| &p[y * b + x0..y * b + x1]).map(|c| ((c >> 16 & 255) * 54 + (c >> 8 & 255) * 183 + (c & 255) * 19) as u64).sum();
         (summe / 256 / ((x1 - x0) * (y1 - y0)) as u64).min(255) as u8
     }).collect()
-}
-
-pub fn namen() -> [&'static str; 6] {
-    [tx("Warp", "Warp"), tx("Puls", "Pulse"), tx("Datenregen", "Data rain"), tx("Equalizer", "Equaliser"), tx("Wellenfeld", "Wave field"), tx("Eiskristall", "Ice crystal")]
 }
 
 /// Mitgelieferte Animationen; jede läuft ohne sichtbaren Sprung im Kreis.
@@ -297,7 +292,7 @@ mod tests {
     #[test]
     fn mitgelieferte_sind_brauchbar() {
         let alle = eigene();
-        assert_eq!(alle.len(), namen().len());
+        assert_eq!(alle.len(), 6);
         for f in alle {
             assert!(f.laenge() <= HOECHSTENS && f.daten().len() < 250_000);
             assert!(f.vorschau(0.0) != f.vorschau(0.5));

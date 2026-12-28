@@ -1,6 +1,6 @@
 [package]
 name = "frostwave"
-version = "1.6.2"
+version = "1.6.3"
 edition = "2021"
 description = "Lüfter, Pumpe und Beleuchtung in einem schlanken Programm"
 license = "GPL-2.0-or-later"
@@ -11,7 +11,15 @@ readme = "README.md"
 name = "Frostwave"
 path = "src/main.rs"
 
+[workspace]
+members = ["tempo"]
+default-members = [".", "tempo"]
+
+[build-dependencies]
+miniz_oxide = "0.8"
+
 [dependencies]
+tempo = { path = "tempo" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 windows-numerics = "0.3"
@@ -26,8 +34,12 @@ features = [
 ]
 
 [profile.release]
-opt-level = 3
+opt-level = "s"
 lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Hier zählt jeder Bildpunkt
+[profile.release.package.tempo]
+opt-level = 3

@@ -136,6 +136,10 @@ impl Drop for Nvml {
     }
 }
 
+fn nvml_da() -> bool {
+    std::env::var_os("SystemRoot").is_some_and(|w| std::path::Path::new(&w).join(r"System32\nvml.dll").exists())
+}
+
 fn nvml_fehler(was: &str, f: Rueck) -> String {
     let grund = match f {
         3 => tx("die Karte oder ihr Treiber kann das nicht", "the card or its driver does not support this").into(),
@@ -417,6 +421,11 @@ impl Kernelwerte {
 
     /// Die Karte mit dem meisten eigenen Speicher, also nicht die Grafik im Prozessor, wenn es eine bessere gibt.
     fn neu() -> Option<(Kernelwerte, String)> {
+        Kernelwerte::alle()?.into_iter().max_by_key(|k| k.0).map(|(_, k, name)| (k, name))
+    }
+
+    /// Alle Karten mit Sensoren: eigener Speicher, Zugang und Name.
+    fn alle() -> Option<Vec<(u64, Kernelwerte, String)>> {
         let dll = Bibliothek::laden("gdi32.dll")?;
         unsafe {
             let liste: unsafe extern "system" fn(*mut Adapterliste) -> i32 = std::mem::transmute(dll.funktion(c"D3DKMTEnumAdapters2")?);
@@ -431,14 +440,14 @@ impl Kernelwerte {
             const NAMEN: u32 = 8;
             // Schon hier in Kernelwerte verpackt, damit jeder Griff wieder geschlossen wird
             let alle: Vec<Kernelwerte> = adapter[..(l.zahl as usize).min(32)].iter().map(|a| Kernelwerte { griff: a.griff, frage, zu }).collect();
-            alle.into_iter().filter_map(|k| {
+            Some(alle.into_iter().filter_map(|k| {
                 let w = k.werte();
                 // Reine Anzeigetreiber und Karten ohne Sensoren melden hier nichts
                 (w.temperatur.is_some() || w.upm.is_some()).then_some(())?;
                 let speicher = k.holen::<[u64; 3]>(SPEICHER).map_or(0, |s| s[0]);
                 let name = k.holen_in(NAMEN, [0u16; 4 * 260]).map(|n| String::from_utf16_lossy(n[..260].split(|&c| c == 0).next().unwrap_or(&[]))).unwrap_or_default();
                 Some((speicher, k, name))
-            }).max_by_key(|k| k.0).map(|(_, k, name)| (k, name))
+            }).collect())
         }
     }
 
@@ -481,6 +490,8 @@ pub struct Karte {
     fremd: Option<Box<dyn Stellwerk>>,
     pub name: String,
     pub grenzen: Grenzen,
+    /// Nur die Werte aus Windows, ohne die Bibliothek von NVIDIA; stellen lässt sich so nichts
+    pub sparsam: bool,
 }
 
 impl Karte {
@@ -492,7 +503,7 @@ impl Karte {
             let mut grenzen = n.grenzen();
             stellwerk_fragen(&mut grenzen, &n);
             let name = name.map_or("NVIDIA".into(), |n| if n.contains("NVIDIA") { n } else { format!("NVIDIA {n}") });
-            return Some(Karte { quelle: Quelle::Nvidia(n), fremd: None, name, grenzen });
+            return Some(Karte { quelle: Quelle::Nvidia(n), fremd: None, name, grenzen, sparsam: false });
         }
         let (k, name) = Kernelwerte::neu()?;
         let mut grenzen = Grenzen::default();
@@ -509,7 +520,19 @@ impl Karte {
         if let Some(f) = &fremd {
             stellwerk_fragen(&mut grenzen, f.as_ref());
         }
-        Some(Karte { quelle: Quelle::Kernel(k), fremd, name: if name.is_empty() { tx("Grafikkarte", "Graphics card").into() } else { name }, grenzen })
+        Some(Karte { quelle: Quelle::Kernel(k), fremd, name: if name.is_empty() { tx("Grafikkarte", "Graphics card").into() } else { name }, grenzen, sparsam: false })
+    }
+
+    /// Für den Betrieb im Hintergrund: Die Bibliothek von NVIDIA belegt über 20 MB und gibt sie nie wieder her. Solange
+    /// nur die Temperatur gefragt ist, reicht Windows selbst. Bei anderen Karten dasselbe wie `neu`.
+    pub fn sparsam() -> Option<Karte> {
+        let nvidia = |n: &String| n.contains("NVIDIA");
+        let mut k: Vec<_> = Kernelwerte::alle().unwrap_or_default().into_iter().filter(|k| nvidia(&k.2) && k.1.werte().temperatur.is_some()).collect();
+        // Bei mehreren ist nicht sicher, welche davon NVML als erste zählt
+        if k.len() != 1 || !nvml_da() {
+            return Karte::neu();
+        }
+        k.pop().map(|(_, k, name)| Karte { quelle: Quelle::Kernel(k), fremd: None, name, grenzen: Grenzen::default(), sparsam: true })
     }
 
     fn stellwerk(&self) -> Option<&dyn Stellwerk> {

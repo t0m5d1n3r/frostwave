@@ -2,7 +2,7 @@
 //! Windows und das BIOS ohnehin wissen; an die Geräte selbst geht nichts.
 
 use crate::{eingabe, grafik::Karte, luefter, openrgb::{OpenRgb, Regler, PORT}, sprache::{tf, tx}, steuerungen, system::*};
-use std::{collections::BTreeMap, sync::OnceLock};
+use std::{collections::BTreeMap, sync::Mutex};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Art {
@@ -185,7 +185,8 @@ pub fn benennen(firma: &str, modell: &str, sonst: &str) -> String {
 }
 
 /// Alles, was sich ohne fremde Programme finden lässt.
-pub fn suchen() -> Vec<Geraet> {
+/// `genau` = auch die Grafikkarte nach ihren Grenzen fragen, was bei NVIDIA dauerhaft Speicher kostet.
+pub fn suchen(genau: bool) -> Vec<Geraet> {
     let mut v = vec![];
     let g = |id: &str, art, name: String, weg| Geraet { id: id.into(), art, name, weg };
     let bios = |n: &str| registry_text(HKLM, r"HARDWARE\DESCRIPTION\System\BIOS", n).unwrap_or_default();
@@ -198,8 +199,8 @@ pub fn suchen() -> Vec<Geraet> {
         (_, true) => g(BOARD, Art::Mainboard, board_name.clone(), Weg::Messen),
         _ => g(BOARD, Art::Mainboard, board_name.clone(), Weg::Erkannt),
     });
-    if let Some((name, stellbar)) = grafikkarte() {
-        v.push(g(GRAFIK, Art::Grafik, name.clone(), if *stellbar { Weg::Grafik } else { Weg::Messen }));
+    if let Some((name, stellbar)) = grafikkarte(genau) {
+        v.push(g(GRAFIK, Art::Grafik, name, if stellbar { Weg::Grafik } else { Weg::Messen }));
     }
     if luefter::angeschlossen() {
         v.push(g(LIANLI, Art::Luefter, tx("Lian Li Funklüfter", "Lian Li wireless fans").into(), Weg::Eigen));
@@ -251,13 +252,24 @@ pub fn suchen() -> Vec<Geraet> {
 }
 
 /// Name der Grafikkarte, und ob sich an ihr etwas stellen lässt. Einmal gefunden, bleibt es dabei.
-fn grafikkarte() -> Option<&'static (String, bool)> {
-    static KARTE: OnceLock<(String, bool)> = OnceLock::new();
-    if KARTE.get().is_none() {
-        let k = Karte::neu()?;
-        let _ = KARTE.set((k.name.clone(), k.grenzen.stellbar()));
+fn grafikkarte(genau: bool) -> Option<(String, bool)> {
+    let mut karte = KARTE.lock().unwrap();
+    if karte.is_none() {
+        let k = if genau { Karte::neu() } else { Karte::sparsam() }?;
+        // Fast jede NVIDIA-Karte lässt sich stellen; stimmt das nicht, zeigt es sich beim ersten vollen Zugriff
+        *karte = Some((k.name.clone(), k.sparsam || k.grenzen.stellbar()));
     }
-    KARTE.get()
+    karte.clone()
+}
+static KARTE: Mutex<Option<(String, bool)>> = Mutex::new(None);
+
+/// Die Karte wurde jetzt ganz geöffnet. Ergebnis: Stimmt der Eintrag in der Geräteliste nicht mehr?
+pub fn karte_geoeffnet(k: &Karte) -> bool {
+    let neu = Some((k.name.clone(), k.grenzen.stellbar()));
+    let mut alt = KARTE.lock().unwrap();
+    let anders = *alt != neu;
+    *alt = neu;
+    anders
 }
 
 /// Ergänzt, was OpenRGB bedienen kann. Geräte, für die Frostwave selbst einen Weg hat, bleiben dabei: Zwei Programme am
@@ -286,7 +298,7 @@ pub fn vereinen(eigene: &[Geraet], regler: &[Regler]) -> Vec<Geraet> {
 /// Für das Setup: alles auf einmal, auch über OpenRGB, falls es gerade läuft.
 pub fn alle() -> Vec<Geraet> {
     let regler = OpenRgb::neu(PORT).map(|o| o.regler).unwrap_or_default();
-    vereinen(&suchen(), &regler)
+    vereinen(&suchen(true), &regler)
 }
 
 /// Beispiele für Bilder der Oberfläche.

@@ -5,20 +5,16 @@
 mod anzeige;
 mod bericht;
 mod bild;
-mod cyber;
 mod drossel;
 mod effekte;
 mod eingabe;
 mod einrichten;
-mod film;
 mod geraete;
 mod grafik;
 mod kern;
 mod konfig;
 mod lamparray;
-mod leinwand;
 mod luefter;
-mod material;
 mod netz;
 mod openrgb;
 mod ram;
@@ -29,10 +25,10 @@ mod sprache;
 mod steuerungen;
 mod system;
 mod uebertakten;
-mod tinyuz;
 mod ui;
 mod usblicht;
-mod zeichen;
+
+use tempo::{film, tinyuz, zeichen};
 
 use kern::Kern;
 use konfig::Spielwerte;
@@ -62,6 +58,7 @@ const T_STATUS: usize = 2;
 const T_VORSCHAU: usize = 3;
 const T_ANWENDEN: usize = 4;
 const T_FILM: usize = 5;
+const T_RUHE: usize = 6;
 
 struct App {
     kern: Arc<Kern>,
@@ -188,6 +185,8 @@ fn laufen(kern: Arc<Kern>, faeden: Vec<JoinHandle<()>>, beenden: Ereignis, zeige
         let _ = RegisterPowerSettingNotification(HANDLE(haupt.0), &anzeige, DEVICE_NOTIFY_WINDOW_HANDLE);
         let _ = RegisterSuspendResumeNotification(HANDLE(haupt.0), DEVICE_NOTIFY_WINDOW_HANDLE);
         SetTimer(Some(haupt), T_SYMBOL, 2000, None);
+        // Bis dahin sind alle Geräte gefunden und eingerichtet
+        SetTimer(Some(haupt), T_RUHE, 20_000, None);
 
         let ziel = haupt.0 as isize;
         let _ = kern.melder.set(Box::new(move || drop(PostMessageW(Some(HWND(ziel as _)), MELDUNG, WPARAM(0), LPARAM(0)))));
@@ -324,6 +323,12 @@ unsafe extern "system" fn haupt_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
         ZEIGEN => fenster_oeffnen(),
         BEENDEN => PostQuitMessage(0),
         MELDUNG => drop(mit(|a| a.kern.meldungen_holen().iter().for_each(|t| a.benachrichtigen(t, true)))),
+        WM_TIMER if wp.0 == T_RUHE => {
+            let _ = KillTimer(Some(h), T_RUHE);
+            if mit(|a| a.fenster.is_none()) == Some(true) {
+                system::speicher_zurueckgeben();
+            }
+        }
         WM_TIMER => drop(mit(|a| a.symbol_zeigen())),
         WM_HOTKEY => {
             mit(|a| {
@@ -446,6 +451,7 @@ fn fenster_oeffnen() {
                 f.titelleiste();
                 f.zeichnen();
                 a.fenster = Some(f);
+                a.kern.fenster_offen(true);
                 true
             }
             Err(e) => {
@@ -469,6 +475,8 @@ fn fenster_oeffnen() {
 fn fenster_schliessen() {
     let h = mit(|a| {
         a.fensterwerte_anwenden();
+        a.kern.fenster_offen(false);
+        unsafe { SetTimer(Some(a.haupt), T_RUHE, 3000, None) };
         a.fenster.take().map(|f| f.hwnd)
     });
     if let Some(Some(h)) = h {

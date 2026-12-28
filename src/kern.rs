@@ -2,7 +2,7 @@
 //! RAM und Tastatur; jedes Gerät wird nur von genau einem davon angesprochen.
 
 use crate::sprache::{self, tf, tx};
-use crate::{anzeige::{self, Messgeraet}, drossel::Drosselschutz, effekte::{self, Animation}, eingabe::{self, Eingabe, Teilgeraet}, geraete::{self, Geraet, Weg}, grafik::{self, Karte}, konfig::*, lamparray::{self, LampArray}, luefter::*, openrgb::{OpenRgb, Regler, PORT}, ram::{self, RamLicht}, spiele::Spielerkennung, steuerungen::Steuerung, system::*, uebertakten::{Stell, STELLEN}, usblicht::{Aura, Tastatur, SPALTEN}};
+use crate::{anzeige::{self, Messgeraet}, drossel::Drosselschutz, effekte::{self, Animation}, eingabe::{self, Eingabe, Teilgeraet}, geraete::{self, Geraet, Weg}, grafik::{self, Karte}, konfig::*, lamparray::{self, LampArray}, luefter::*, openrgb::{OpenRgb, Regler, PORT}, ram::{self, Kurzweg, RamLicht}, spiele::Spielerkennung, steuerungen::Steuerung, system::*, uebertakten::{Stell, STELLEN}, usblicht::{Aura, Tastatur, SPALTEN}};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     fs,
@@ -167,6 +167,9 @@ pub struct Kern {
     /// Gewünschte Änderung an Maus oder Tastatur: Kennung, Nummer, DPI, Abtastrate
     eingabe: Mutex<Option<(String, u8, eingabe::Wunsch)>>,
     eingabe_wecken: Ereignis,
+    grafik_wecken: Ereignis,
+    /// Das Fenster ist offen, also will jemand alle Werte sehen
+    fenster: AtomicBool,
     /// Gewünschte Übertaktung; None = Karte läuft wie ab Werk
     taktwunsch: Mutex<Option<Taktung>>,
     /// Bis wann die Seite mit Maus und Tastatur offen ist; so lange kommen die Werte öfter
@@ -266,6 +269,8 @@ impl Kern {
             kopplung: Default::default(),
             eingabe: Default::default(),
             eingabe_wecken: Ereignis::neu(false),
+            grafik_wecken: Ereignis::neu(false),
+            fenster: AtomicBool::new(false),
             taktwunsch: Default::default(),
             eingabe_offen: Default::default(),
         });
@@ -332,6 +337,10 @@ impl Kern {
     fn takt_sperren(&self, ja: bool) {
         drop(if ja { fs::write(self.sperrdatei(), "") } else { fs::remove_file(self.sperrdatei()) });
     }
+    pub fn fenster_offen(&self, ja: bool) {
+        self.fenster.store(ja, Relaxed);
+        self.grafik_wecken.setzen();
+    }
     /// Die Seite mit Maus und Tastatur ist gerade zu sehen.
     pub fn eingabe_ansehen(&self) {
         let neu = self.eingabe_offen.lock().unwrap().replace(Instant::now() + Duration::from_secs(3)).is_none_or(|t| t < Instant::now());
@@ -390,7 +399,7 @@ impl Kern {
 
     /// Sieht nach, welche Geräte angeschlossen sind.
     fn umsehen(&self) {
-        let neu = geraete::suchen();
+        let neu = geraete::suchen(false);
         let mut g = self.gefunden.lock().unwrap();
         if g.0 != neu {
             self.log(&geraete::liste(&neu));
@@ -971,7 +980,15 @@ fn ram_schleife(k: Arc<Kern>) {
             Ok(())
         }) && k.versuchen("RAM-LEDs", ASUS_LICHT, &mut v, || {
             let r = ram.as_mut().unwrap();
-            if s.w.synchron { k.mitspielen("RAM-LEDs", &s, ASUS_LICHT, &s.w.ram, ram::LEDS_JE_MODUL, BILD_MS, |b| b.map_or(Ok(()), |b| r.bild(b))) } else { k.stillhalten(&s, ASUS_LICHT) }
+            if s.w.synchron { k.mitspielen("RAM-LEDs", &s, ASUS_LICHT, &s.w.ram, ram::LEDS_JE_MODUL, BILD_MS, |b| {
+                let Some(b) = b else { return Ok(()) };
+                let vorher = r.kurzweg;
+                r.bild(b)?;
+                if r.kurzweg != vorher {
+                    k.log(if r.kurzweg == Kurzweg::Geht { tx("RAM-LEDs: Bilder werden verkürzt übertragen", "Memory LEDs: using short transfers") } else { tx("RAM-LEDs: Bilder werden einzeln übertragen", "Memory LEDs: using full transfers") });
+                }
+                Ok(())
+            }) } else { k.stillhalten(&s, ASUS_LICHT) }
         });
         if !ok {
             ram = None;
@@ -1387,13 +1404,18 @@ fn grafik_schleife(k: Arc<Kern>) {
         }
         let steuern = s.aktiv(geraete::GRAFIK);
         let lesen = steuern || s.geraete.iter().any(|g| g.id == geraete::GRAFIK && g.weg == Weg::Messen);
-        if karte.is_none() && (lesen || !hat.teile.is_empty()) {
-            karte = Karte::neu();
+        // Alles, was über das Mitlesen der Temperatur hinausgeht, braucht die ganze Karte
+        let gewollt = steuern && (s.k.grafik.luefter != Luefterart::Automatik || s.k.grafik.leistung != 100);
+        let ganz = gewollt || !hat.teile.is_empty() || k.taktwunsch.lock().unwrap().is_some() || k.fenster.load(Relaxed);
+        if karte.as_ref().is_none_or(|c| c.sparsam && ganz) && (lesen || !hat.teile.is_empty()) {
+            karte = if ganz { Karte::neu() } else { Karte::sparsam() };
+            if karte.as_ref().is_some_and(|c| !c.sparsam && geraete::karte_geoeffnet(c)) {
+                k.neu_suchen();
+            }
         }
         let werte = karte.as_ref().filter(|_| lesen).map(|c| (c.werte(), c.grenzen));
         let g = &s.k.grafik;
         let blockiert = k.herstellerprogramme.load(Relaxed) & GRAFIKPROGRAMM != 0;
-        let gewollt = steuern && (g.luefter != Luefterart::Automatik || g.leistung != 100);
         if let Some(c) = &karte {
             takt_regeln(&k, c, steuern, blockiert, &mut hat, &mut angewendet);
             if !gewollt || blockiert {
@@ -1455,7 +1477,7 @@ fn grafik_schleife(k: Arc<Kern>) {
         if hat.teile.is_empty() && (!lesen || blind > 0) || blind >= 5 {
             (karte, blind) = (None, 0);
         }
-        if k.ende.warten(RUNDE_MS) {
+        if Ereignis::eines(&[&k.ende, &k.grafik_wecken], RUNDE_MS) == Some(0) {
             break;
         }
     }

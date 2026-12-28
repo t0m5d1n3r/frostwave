@@ -1,7 +1,7 @@
 //! Materialien und Szenen der Skins. Gerechnet wird mit linearem Licht: jede Fläche hat eine Neigung und spiegelt ein
 //! Fotostudio mit einer großen Lichtwanne oben links und einem schmalen Streifen rechts.
 
-use crate::skins::NAV;
+use crate::flaeche::NAV;
 use std::f32::consts::PI;
 
 pub type C = [f32; 3];
