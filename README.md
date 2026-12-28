@@ -32,8 +32,8 @@
 | 🎮 **Reacts to games, not just to heat** | Cooling steps up as soon as the game starts. No profile to switch by hand. |
 | 🧹 **One app instead of three** | On the PC it was built for, it replaced L-Connect 3, AI Suite 3 and Armoury Crate. |
 | 🌊 **One wave, many brands** | Lian Li fans, ASUS board, G.Skill memory and ROG keyboard run in step. OpenRGB adds more. |
-| 🚀 **Your graphics card under control** | Power limit, clocks and temperature limit for NVIDIA, AMD and Intel, plus fans on NVIDIA. New: readings are tested on an RTX 3090, changing values is not yet. |
-| 🖱️ **Mouse and keyboard without vendor software** | Battery, DPI and polling rate for Razer, Logitech, Corsair, ASUS and older SteelSeries mice, depending on the device. Also new: reading is tested on a DeathAdder V3 Pro, changing values is not yet. |
+| 🚀 **Your graphics card under control** | Power limit, clocks and temperature limit for NVIDIA, AMD and Intel, plus fans on NVIDIA. New: readings and memory clock are tested on an RTX 3090, the other settings are not yet. |
+| 🖱️ **Mouse and keyboard without vendor software** | Battery, DPI and polling rate for Razer, Logitech, Corsair, ASUS and older SteelSeries mice, depending on the device. Also new: reading and changing DPI stages are tested on a DeathAdder V3 Pro, the other settings are not yet. |
 | 🪶 **Hardly noticeable** | Written in Rust. Less than 1 % of the processor and about 3 MB of memory in the background, with lights running on all devices. |
 | 🔒 **Leaves Windows alone** | Installs no driver and no service. |
 | 🔎 **Finds out what is missing** | Frostwave lists what it cannot control yet and writes a report, so support can be added. |
@@ -74,7 +74,7 @@ The ROG Azoth display works without Armoury Crate: live temperatures and load, c
 - **Overclocking:** core and memory clock, temperature limit and maximum clock, on AMD and Intel also voltage, as far as the driver allows. You unlock it first. After a crash, Frostwave never reapplies anything by itself.
 - **Mouse and keyboard:** battery, DPI and polling rate without the vendor's software. Many Razer mice also get their up to five DPI stages, which you switch with the button on the mouse, plus sleep timer and low battery alert. Nothing changes until you confirm it with a click.
 
-All of this is new. Tested so far: the readings of an RTX 3090 and of a Razer DeathAdder V3 Pro. Setting fans, power limit, clocks and mouse values is built in but not yet confirmed on real devices.
+All of this is new. Tested so far: the readings and the memory clock of an RTX 3090, and the readings and DPI stages of a Razer DeathAdder V3 Pro. The other settings, such as graphics card fans, power limit, core clock and polling rate, are built in but not yet confirmed on real devices.
 
 ### Looks like yours
 
@@ -138,7 +138,7 @@ Your report shows whether and how support for your device can be added.
 | 🧪 | NVIDIA graphics cards of any brand with their own fans | Readings, fans, power limit, overclocking | Through OpenRGB | Yes, the card controls its fans at first |
 | 🧪 | AMD and Intel graphics cards | Readings; power limit and overclocking if the driver offers it | Through OpenRGB | Yes |
 
-**Mice and keyboards** (🧪, changing values is not tested on real devices yet; reading is tested on the DeathAdder V3 Pro)
+**Mice and keyboards** (🧪, tested on a real device so far: reading and DPI stages on the DeathAdder V3 Pro)
 
 | Brand | Battery | DPI | Polling rate | Covers |
 |---|:-:|:-:|:-:|---|

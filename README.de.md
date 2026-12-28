@@ -32,8 +32,8 @@
 | 🎮 **Reagiert auf Spiele, nicht nur auf Hitze** | Die Kühlung zieht an, sobald das Spiel startet. Kein Profil von Hand umschalten. |
 | 🧹 **Ein Programm statt drei** | Auf dem PC, für den es entstand, hat es L-Connect 3, AI Suite 3 und Armoury Crate ersetzt. |
 | 🌊 **Eine Welle, viele Marken** | Lian-Li-Lüfter, ASUS-Mainboard, G.Skill-RAM und ROG-Tastatur laufen im Takt. OpenRGB bringt weitere dazu. |
-| 🚀 **Grafikkarte im Griff** | Leistungsgrenze, Takt und Temperaturgrenze für NVIDIA, AMD und Intel, bei NVIDIA auch die Lüfter. Neu: Die Messwerte sind an einer RTX 3090 getestet, das Verstellen noch nicht. |
-| 🖱️ **Maus und Tastatur ohne Herstellersoftware** | Akku, DPI und Abtastrate für Razer, Logitech, Corsair, ASUS und ältere SteelSeries-Mäuse, je nach Gerät. Ebenfalls neu: Das Auslesen ist an einer DeathAdder V3 Pro getestet, das Verstellen noch nicht. |
+| 🚀 **Grafikkarte im Griff** | Leistungsgrenze, Takt und Temperaturgrenze für NVIDIA, AMD und Intel, bei NVIDIA auch die Lüfter. Neu: Messwerte und Speichertakt sind an einer RTX 3090 getestet, die übrigen Einstellungen noch nicht. |
+| 🖱️ **Maus und Tastatur ohne Herstellersoftware** | Akku, DPI und Abtastrate für Razer, Logitech, Corsair, ASUS und ältere SteelSeries-Mäuse, je nach Gerät. Ebenfalls neu: Das Auslesen und das Ändern der DPI-Stufen sind an einer DeathAdder V3 Pro getestet, die übrigen Einstellungen noch nicht. |
 | 🪶 **Kaum zu bemerken** | In Rust geschrieben. Weniger als 1 % des Prozessors und rund 3 MB Arbeitsspeicher im Hintergrund, während auf allen Geräten das Licht läuft. |
 | 🔒 **Lässt Windows in Ruhe** | Installiert keinen Treiber und keinen Dienst. |
 | 🔎 **Findet selbst, was noch fehlt** | Frostwave listet auf, was es noch nicht steuern kann, und schreibt einen Bericht, damit es eingebaut werden kann. |
@@ -74,7 +74,7 @@ Das Display der ROG Azoth läuft ohne Armoury Crate: Temperaturen und Auslastung
 - **Übertakten:** Kern- und Speichertakt, Temperaturgrenze und Höchsttakt, bei AMD und Intel auch die Spannung, soweit der Treiber es erlaubt. Du schaltest es erst frei. Nach einem Absturz wendet Frostwave nichts von allein wieder an.
 - **Maus und Tastatur:** Akkustand, DPI und Abtastrate ohne das Programm des Herstellers. Bei vielen Razer-Mäusen auch die bis zu fünf DPI-Stufen, die du an der Maus umschaltest, dazu Ruhezustand und Akkuwarnung. Geändert wird nur, was du mit einem Klick bestätigst.
 
-Das alles ist neu. Getestet sind bisher die Messwerte einer RTX 3090 und einer Razer DeathAdder V3 Pro. Das Verstellen von Lüftern, Leistungsgrenze, Takt und Mauswerten ist eingebaut, aber noch nicht an echten Geräten bestätigt.
+Das alles ist neu. Getestet sind bisher Messwerte und Speichertakt einer RTX 3090 sowie Messwerte und DPI-Stufen einer Razer DeathAdder V3 Pro. Die übrigen Einstellungen, etwa Lüfter der Grafikkarte, Leistungsgrenze, Kerntakt und Abtastrate, sind eingebaut, aber noch nicht an echten Geräten bestätigt.
 
 ### Sieht nach dir aus
 
@@ -138,7 +138,7 @@ Mit deinem Bericht lässt sich prüfen, ob und wie dein Gerät eingebaut werden 
 | 🧪 | NVIDIA-Grafikkarten aller Marken mit eigenen Lüftern | Messwerte, Lüfter, Leistungsgrenze, Übertakten | Über OpenRGB | Ja, die Lüfter regelt zunächst die Karte |
 | 🧪 | Grafikkarten von AMD und Intel | Messwerte; Leistungsgrenze und Übertakten, wenn der Treiber es anbietet | Über OpenRGB | Ja |
 
-**Mäuse und Tastaturen** (🧪, das Verstellen ist noch nicht an echten Geräten getestet; das Auslesen ist es an der DeathAdder V3 Pro)
+**Mäuse und Tastaturen** (🧪, an einem echten Gerät getestet sind bisher das Auslesen und die DPI-Stufen der DeathAdder V3 Pro)
 
 | Marke | Akku | DPI | Abtastrate | Umfang |
 |---|:-:|:-:|:-:|---|

@@ -1291,6 +1291,26 @@ mod tests {
         }
     }
 
+    /// Ändert an der echten Maus eine gerade nicht aktive DPI-Stufe um 50 und stellt sie wieder her:
+    /// cargo test echte_razer_stellen -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn echte_razer_stellen() {
+        let g = RAZER.iter().find(|g| hid_teile(&format!("{VORSATZ}1532:{:04x}", g.pid)).next().is_some()).expect("keine Maus");
+        let mut e = Eingabe::neu(&format!("{VORSATZ}1532:{:04x}", g.pid), g.name).unwrap();
+        let alt = e.lesen().unwrap()[0].werte.stufen.unwrap();
+        let i = (0..alt.zahl).rev().find(|i| *i != alt.aktiv).expect("nur eine Stufe");
+        let mut neu = alt;
+        neu.dpi[i] += 50;
+        let stellen = |e: &mut Eingabe, s| e.setzen(0, &Wunsch { stufen: Some(s), ..Default::default() });
+        let gestellt = stellen(&mut e, neu);
+        let danach = e.lesen().map(|t| t[0].werte.stufen);
+        let zurueck = stellen(&mut e, alt).or_else(|_| stellen(&mut e, alt));
+        let ende = e.lesen().map(|t| t[0].werte.stufen);
+        println!("vorher {alt:?}\ngestellt {gestellt:?}\ndanach {danach:?}\nzurück {zurueck:?}\nende {ende:?}");
+        assert_eq!((gestellt, danach, zurueck, ende), (Ok(()), Ok(Some(neu)), Ok(()), Ok(Some(alt))));
+    }
+
     #[test]
     fn razer_schlaeft() {
         let l = Attrappe::neu(0, |p| {

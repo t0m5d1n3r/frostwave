@@ -657,6 +657,40 @@ pub fn notfall_einrichten() {
 mod tests {
     use super::*;
 
+    /// Stellt an der echten Karte den Speichertakt für einige Sekunden auf +100 MHz und danach zurück. Braucht
+    /// Administratorrechte: cargo test echter_speichertakt -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn echter_speichertakt() {
+        struct Zurueck<'a>(&'a Karte, i32);
+        impl Drop for Zurueck<'_> {
+            fn drop(&mut self) {
+                println!("zurück auf {}: {:?}", self.1, self.0.takt_setzen(Stell::Speicher, self.1));
+            }
+        }
+        let k = Karte::neu().unwrap();
+        let messen = |wann: &str| {
+            for _ in 0..3 {
+                std::thread::sleep(std::time::Duration::from_millis(1000));
+                println!("{wann}: Versatz {:?}, {:?}", k.takt_lesen(Stell::Speicher), k.werte());
+            }
+            k.werte().speichertakt.unwrap()
+        };
+        let alt = k.takt_lesen(Stell::Speicher).unwrap();
+        println!("{}, Bereich {:?}", k.name, k.grenzen.takt[Stell::Speicher as usize]);
+        assert_eq!(alt, 0, "schon übertaktet");
+        let vorher = messen("vorher");
+        let mitte = {
+            let _zurueck = Zurueck(&k, alt);
+            println!("stellen: {:?}", k.takt_setzen(Stell::Speicher, 100));
+            messen("mit +100")
+        };
+        let nachher = messen("nachher");
+        println!("Unterschied {} MHz", mitte - vorher);
+        assert_eq!((k.takt_lesen(Stell::Speicher), nachher), (Some(alt), vorher));
+        assert!((90..=110).contains(&(mitte - vorher)));
+    }
+
     #[test]
     fn luefter_nach_wunsch_und_not() {
         let g = |luefter, prozent| Grafik { luefter, prozent, ..Default::default() };
