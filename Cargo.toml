@@ -1,6 +1,6 @@
 [package]
 name = "frostwave"
-version = "1.6.1"
+version = "1.6.2"
 edition = "2021"
 description = "Lüfter, Pumpe und Beleuchtung in einem schlanken Programm"
 license = "GPL-2.0-or-later"

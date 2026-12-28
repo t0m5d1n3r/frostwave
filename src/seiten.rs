@@ -45,8 +45,8 @@ pub enum Auftrag {
 const SEITEN: [(&str, char); 8] = [("Übersicht", '\u{E80F}'), ("Kühlung", '\u{E9CA}'), ("Licht", '\u{E793}'), ("Spiele", '\u{E7FC}'), ("System", '\u{E713}'), ("Tastatur", '\u{E765}'), ("Grafikkarte", '\u{E7F4}'), ("Eingabegeräte", '\u{E962}')];
 const GRAFIK: usize = 6;
 pub const EINGABE: usize = 7;
-/// Reihenfolge in der Navigation
-const REIHE: [usize; 8] = [0, 1, GRAFIK, 2, 3, 4, 5, EINGABE];
+/// Reihenfolge in der Navigation; System steht immer ganz unten
+const REIHE: [usize; 8] = [0, 1, GRAFIK, 2, 3, 5, EINGABE, 4];
 pub const PROFILE: [(Profil, &str); 4] = [(Profil::Automatik, "Automatik"), (Profil::Leise, "Leise"), (Profil::Leistung, "Leistung"), (Profil::Manuell, "Manuell")];
 
 pub struct Ansicht {
