@@ -23,7 +23,7 @@
 
 <h2 align="center">Your PC knows when you play. Now your cooling does too.</h2>
 
-**Start a game and fans and pump speed up. Quit, and your PC goes quiet again.** Frostwave does that on its own, runs one light effect across your devices and puts your own GIF on your keyboard. All in a single 1.9 MB app.
+**Start a game and fans and pump speed up. Quit, and your PC goes quiet again.** Frostwave does that on its own. It also controls and overclocks your graphics card, sets up your mouse and keyboard, runs one light effect across your devices and puts your own GIF on your keyboard. All in a single 2.2 MB app.
 
 ## Why Frostwave
 
@@ -32,6 +32,8 @@
 | 🎮 **Reacts to games, not just to heat** | Cooling steps up as soon as the game starts. No profile to switch by hand. |
 | 🧹 **One app instead of three** | On the PC it was built for, it replaced L-Connect 3, AI Suite 3 and Armoury Crate. |
 | 🌊 **One wave, many brands** | Lian Li fans, ASUS board, G.Skill memory and ROG keyboard run in step. OpenRGB adds more. |
+| 🚀 **Your graphics card under control** | Power limit, clocks and temperature limit for NVIDIA, AMD and Intel, plus fans on NVIDIA. New and not yet tried on real hardware. |
+| 🖱️ **Mouse and keyboard without vendor software** | Battery, DPI and polling rate for Razer, Logitech, Corsair, ASUS and older SteelSeries mice, depending on the device. Also new and not yet tried. |
 | 🪶 **Hardly noticeable** | Written in Rust. About 1 % of the processor while you play. |
 | 🔒 **Leaves Windows alone** | Installs no driver and no service. |
 | 🔎 **Finds out what is missing** | Frostwave lists what it cannot control yet and writes a report, so support can be added. |
@@ -159,7 +161,7 @@ Your report shows whether and how support for your device can be added.
 
 | Measured on the development PC | |
 |---|---|
-| Installer and app in one file | **1.9 MB** |
+| Installer and app in one file | **2.2 MB** |
 | Opening the window | **0.2 to 0.4 s**, Neo-City about 1 s |
 | Memory with the window open | **about 55 MB** |
 | CPU with one wave on all devices during a game | **about 1 %** of total capacity (8 threads) |

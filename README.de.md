@@ -23,7 +23,7 @@
 
 <h2 align="center">Dein PC weiß, wann du spielst. Deine Kühlung jetzt auch.</h2>
 
-**Startest du ein Spiel, drehen Lüfter und Pumpe auf. Hörst du auf, wird dein PC wieder leise.** Das macht Frostwave von allein. Dazu lässt es einen Lichteffekt über deine Geräte laufen und bringt dein eigenes GIF auf die Tastatur. Alles in einem einzigen Programm mit 1,9 MB.
+**Startest du ein Spiel, drehen Lüfter und Pumpe auf. Hörst du auf, wird dein PC wieder leise.** Das macht Frostwave von allein. Dazu regelt und übertaktet es deine Grafikkarte, stellt Maus und Tastatur ein, lässt einen Lichteffekt über deine Geräte laufen und bringt dein eigenes GIF auf die Tastatur. Alles in einem einzigen Programm mit 2,2 MB.
 
 ## Warum Frostwave
 
@@ -32,6 +32,8 @@
 | 🎮 **Reagiert auf Spiele, nicht nur auf Hitze** | Die Kühlung zieht an, sobald das Spiel startet. Kein Profil von Hand umschalten. |
 | 🧹 **Ein Programm statt drei** | Auf dem PC, für den es entstand, hat es L-Connect 3, AI Suite 3 und Armoury Crate ersetzt. |
 | 🌊 **Eine Welle, viele Marken** | Lian-Li-Lüfter, ASUS-Mainboard, G.Skill-RAM und ROG-Tastatur laufen im Takt. OpenRGB bringt weitere dazu. |
+| 🚀 **Grafikkarte im Griff** | Leistungsgrenze, Takt und Temperaturgrenze für NVIDIA, AMD und Intel, bei NVIDIA auch die Lüfter. Neu und noch nicht an echter Hardware erprobt. |
+| 🖱️ **Maus und Tastatur ohne Herstellersoftware** | Akku, DPI und Abtastrate für Razer, Logitech, Corsair, ASUS und ältere SteelSeries-Mäuse, je nach Gerät. Ebenfalls neu und noch nicht erprobt. |
 | 🪶 **Kaum zu bemerken** | In Rust geschrieben. Etwa 1 % des Prozessors, während du spielst. |
 | 🔒 **Lässt Windows in Ruhe** | Installiert keinen Treiber und keinen Dienst. |
 | 🔎 **Findet selbst, was noch fehlt** | Frostwave listet auf, was es noch nicht steuern kann, und schreibt einen Bericht, damit es eingebaut werden kann. |
@@ -159,7 +161,7 @@ Mit deinem Bericht lässt sich prüfen, ob und wie dein Gerät eingebaut werden 
 
 | Gemessen auf dem Entwicklungs-PC | |
 |---|---|
-| Installer und Programm in einer Datei | **1,9 MB** |
+| Installer und Programm in einer Datei | **2,2 MB** |
 | Fenster öffnen | **0,2 bis 0,4 s**, bei Neo-City etwa 1 s |
 | Arbeitsspeicher mit offenem Fenster | **etwa 55 MB** |
 | Prozessor bei einer Welle auf allen Geräten während eines Spiels | **etwa 1 %** der Gesamtleistung (8 Threads) |
