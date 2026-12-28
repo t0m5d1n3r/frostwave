@@ -25,7 +25,7 @@ pub enum Weg {
     /// Offener Standard für Licht (HID LampArray, in Windows „Dynamische Beleuchtung“)
     LampArray,
     OpenRgb,
-    /// NVIDIA-Grafikkarte: Messwerte, Lüfter und Leistungsgrenze
+    /// Grafikkarte, an der sich etwas stellen lässt: Lüfter, Leistungsgrenze oder Takt
     Grafik,
     /// Maus oder Tastatur: Akku, DPI und Abtastrate
     Eingabe,
@@ -70,7 +70,7 @@ impl Geraet {
             Weg::Steuerung => tx("Lüfter · noch nicht am Gerät erprobt", "Fans · not yet tested on real hardware"),
             Weg::LampArray => tx("Licht · offener Standard", "Lights · open standard"),
             Weg::OpenRgb => tx("Licht · über OpenRGB", "Lights · through OpenRGB"),
-            Weg::Grafik => tx("Messwerte und Lüfter · noch nicht am Gerät erprobt", "Readings and fans · not yet tested on real hardware"),
+            Weg::Grafik => tx("Messwerte und Steuerung · noch nicht am Gerät erprobt", "Readings and control · not yet tested on real hardware"),
             Weg::Eingabe if self.art == Art::Tastatur => tx("Akku und Abtastrate · noch nicht am Gerät erprobt", "Battery and polling rate · not yet tested on real hardware"),
             Weg::Eingabe => tx("Akku, DPI, Abtastrate · noch nicht am Gerät erprobt", "Battery, DPI, polling rate · not yet tested on real hardware"),
             Weg::Messen if self.id == GRAFIK => tx("Nur Messwerte", "Readings only"),
@@ -255,7 +255,7 @@ fn grafikkarte() -> Option<&'static (String, bool)> {
     static KARTE: OnceLock<(String, bool)> = OnceLock::new();
     if KARTE.get().is_none() {
         let k = Karte::neu()?;
-        let _ = KARTE.set((k.name.clone(), k.nvidia() && (k.grenzen.luefter > 0 || k.grenzen.leistung_prozent().is_some())));
+        let _ = KARTE.set((k.name.clone(), k.grenzen.stellbar()));
     }
     KARTE.get()
 }

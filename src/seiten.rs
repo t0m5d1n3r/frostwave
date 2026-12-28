@@ -8,14 +8,15 @@ use crate::{
     eingabe::{self, Dpi},
     film::{self, Film},
     geraete::{self, Umfang, Weg},
-    grafik::Grenzen,
-    kern::{Filmstand, Kern, Koppelstand, Messung, Status},
+    grafik::{self, Grenzen},
+    kern::{Filmstand, Kern, Koppelstand, Messung, Status, Taktstand},
     konfig::*,
     luefter::{Herkunft, MAX_UPM, MIN_PUMPE, MIN_UPM},
     ram, skins::{self, Ton, NAV, SKINS},
     sprache::{self, tf, tx, Sprache},
     steuerungen,
     ui::*,
+    uebertakten::{Spielraum, Stell, STELLEN},
     usblicht, zeichen,
 };
 use std::sync::{Arc, OnceLock};
@@ -75,6 +76,8 @@ pub struct Ansicht {
     /// Lüftergruppe, zu der gerade nachgefragt wird: koppeln oder lösen
     pub koppelwahl: Option<(String, bool)>,
     /// Auf der Seite gewählt, aber noch nicht an Maus oder Tastatur übertragen: DPI und Abtastrate
+    /// Am Regler gewählte, noch nicht angewendete Übertaktung
+    taktwahl: Option<Taktung>,
     eingabewahl: std::collections::BTreeMap<(String, u8), (Option<i32>, Option<i32>)>,
     /// Freiwillige Ergänzung zum Hardware-Bericht
     pub notiz: String,
@@ -134,7 +137,7 @@ impl Ansicht {
         skins::eigenen_bauen(&k);
         Ansicht {
             k, status: kern.status(), verlauf: kern.verlauf(), kern, geaendert: false, seite: 0, auftrag: None, ziel: 0,
-            farbe: 0, farbton: None, vorschau: None, vorschau_fuer: None, hintergrund: None, standzeit: None, filme: vec![], filmbilder: vec![], film: 0, film_quelle: None, koppelwahl: None, eingabewahl: Default::default(), notiz: String::new(), hardware: Default::default(), hardware_laeuft: false, bericht: Default::default(), zum_bericht: false, offen_seit: std::time::Instant::now(), logo: None, kacheln: vec![], kachelbilder: Default::default(), kacheln_laufen: false, inhalt_hoehe: 0.0, warnung_bild: false, pixel: (0, 0),
+            farbe: 0, farbton: None, vorschau: None, vorschau_fuer: None, hintergrund: None, standzeit: None, filme: vec![], filmbilder: vec![], film: 0, film_quelle: None, koppelwahl: None, taktwahl: None, eingabewahl: Default::default(), notiz: String::new(), hardware: Default::default(), hardware_laeuft: false, bericht: Default::default(), zum_bericht: false, offen_seit: std::time::Instant::now(), logo: None, kacheln: vec![], kachelbilder: Default::default(), kacheln_laufen: false, inhalt_hoehe: 0.0, warnung_bild: false, pixel: (0, 0),
         }
     }
 
@@ -578,7 +581,7 @@ impl Ansicht {
         let name = self.status.geraete.iter().find(|g| g.id == geraete::GRAFIK).map_or(String::new(), |g| g.name.clone());
         if !self.status.geraete.iter().any(|g| g.id == geraete::GRAFIK && g.steuerbar()) {
             let c = ui.kasten(&name, r(a.x, y, a.b, 112.0));
-            ui.absatz(tx("Von dieser Grafikkarte zeigt Frostwave nur Messwerte. Lüfter und Leistung lassen sich bisher nur bei NVIDIA-Karten mit eigenen Lüftern stellen.", "Frostwave only shows readings for this graphics card. Fans and power can currently be set only on NVIDIA cards with their own fans."), r(c.x, c.y, c.b, 40.0), 13.0);
+            ui.absatz(tx("Von dieser Grafikkarte zeigt Frostwave nur Messwerte. Ihr Treiber bietet nichts an, das sich stellen ließe.", "Frostwave only shows readings for this graphics card. Its driver offers nothing that could be set."), r(c.x, c.y, c.b, 40.0), 13.0);
             return y + 112.0;
         }
         if g.grenzen.luefter > 0 {
@@ -590,16 +593,103 @@ impl Ansicht {
             if ui.regler(id("grafik-leistung", 0), r(c.x, c.y, c.b - 330.0, 34.0), &mut p, min, max, 1) {
                 (self.k.grafik.leistung, self.geaendert) = (p, true);
             }
-            ui.text(&g.grenzen.milliwatt(p).map_or(String::new(), |mw| format!("{p} % · {} W", mw / 1000)), r(c.x + c.b - 315.0, c.y, 160.0, 34.0), 14.0, Lage::Links);
+            ui.text(&g.grenzen.milliwatt(p).filter(|_| !g.grenzen.nur_prozent).map_or(format!("{p} %"), |mw| format!("{p} % · {} W", mw / 1000)), r(c.x + c.b - 315.0, c.y, 160.0, 34.0), 14.0, Lage::Links);
             if ui.knopf(id("grafik-leistung", 1), r(c.x + c.b - 140.0, c.y, 140.0, 34.0), tx("Vorgabe (100 %)", "Default (100 %)"), self.k.grafik.leistung == 100) && self.k.grafik.leistung != 100 {
                 (self.k.grafik.leistung, self.geaendert) = (100, true);
             }
             ui.absatz(tx("Weniger Leistung macht die Karte kühler und leiser und kostet oft nur wenig Tempo. Mehr als erlaubt lässt der Treiber nicht zu. Beim Beenden gilt wieder die Vorgabe.", "Less power makes the card cooler and quieter, often with little loss of speed. The driver never allows more than the card permits. The default returns when Frostwave closes."), r(c.x, c.y + 44.0, c.b, 40.0), 12.5);
             y += 162.0;
         }
+        if g.grenzen.uebertaktbar() {
+            y = self.uebertakten(ui, r(a.x, y, a.b, 0.0), &g.grenzen, &w);
+        }
         ui.karte(r(a.x, y, a.b, 50.0));
-        ui.leise(&tf!("{name} · Noch nicht an echter Hardware erprobt. Takt und Spannung ändert Frostwave nicht.", "{name} · Not yet tested on real hardware. Frostwave does not change clocks or voltage."), r(a.x + 20.0, y, a.b - 40.0, 50.0), 12.5, Lage::Links);
+        ui.leise(&tf!("{name} · Noch nicht an echter Hardware erprobt.", "{name} · Not yet tested on real hardware."), r(a.x + 20.0, y, a.b - 40.0, 50.0), 12.5, Lage::Links);
         y + 50.0
+    }
+
+    fn uebertakten(&mut self, ui: &mut Ui, a: R, grenzen: &Grenzen, w: &grafik::Werte) -> f32 {
+        let titel = tx("Übertakten", "Overclocking");
+        if !self.k.grafik.takt_verstanden {
+            let c = ui.kasten(titel, r(a.x, a.y, a.b, 178.0));
+            ui.absatz(tx("Zu hohe Werte lassen Bildfehler entstehen, Spiele abstürzen oder den PC einfrieren; ungespeicherte Arbeit geht dabei verloren. Mehr Takt und Spannung bedeuten mehr Hitze, können die Lebensdauer der Karte verkürzen und die Garantie kosten. Frostwave lässt nur zu, was der Treiber erlaubt, und wendet nach einem Absturz nichts von allein wieder an.", "Values that are too high cause picture errors, crash games or freeze the PC, and unsaved work is lost. Higher clocks and voltage mean more heat, can shorten the life of the card and may void its warranty. Frostwave only allows what the driver permits and never reapplies anything by itself after a crash."), r(c.x, c.y, c.b, 80.0), 13.0);
+            if ui.knopf(id("takt-verstanden", 0), r(c.x, c.y + 82.0, 260.0, 34.0), tx("Verstanden, freischalten", "I understand, unlock"), true) {
+                (self.k.grafik.takt_verstanden, self.geaendert, ui.nochmal) = (true, true, true);
+            }
+            return a.y + 194.0;
+        }
+        let stellen: Vec<(Stell, Spielraum)> = STELLEN.into_iter().zip(grenzen.takt).filter_map(|(s, b)| Some((s, b?))).collect();
+        let zeilen = stellen.len() as f32 + grenzen.hoechstens.is_some() as u8 as f32;
+        let hoch = 60.0 + 26.0 + zeilen * 44.0 + 140.0;
+        let c = ui.kasten(titel, r(a.x, a.y, a.b, hoch));
+        let jetzt = [w.takt.map(|t| tf!("Kern {t} MHz", "core {t} MHz")), w.speichertakt.map(|t| tf!("Speicher {t} MHz", "memory {t} MHz"))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        ui.leise(&if jetzt.is_empty() { String::new() } else { tf!("Gerade: {jetzt}", "Right now: {jetzt}") }, r(c.x, c.y - 4.0, c.b, 24.0), 12.5, Lage::Links);
+        let mut y = c.y + 26.0;
+
+        let gespeichert = self.k.grafik.takt.passend(grenzen);
+        let aktiv = match &self.status.takt { Taktstand::An(t) => Some(*t), _ => None };
+        let mut wahl = self.taktwahl.unwrap_or(gespeichert).passend(grenzen);
+        let vorher = wahl;
+        for (i, (s, b)) in stellen.iter().enumerate() {
+            ui.text(s.name(), r(c.x, y, 150.0, 34.0), 14.0, Lage::Links);
+            let wert = wahl.wert_mut(*s);
+            ui.zahl("takt", i, c.x + 152.0, y, wert, b.min, b.max, b.schritt);
+            let ende = if b.normal != 0 { format!("{wert:+} = {} {}", b.normal + *wert, b.einheit) } else { format!("{wert:+} {}", b.einheit) };
+            ui.regler(id("takt-regler", i), r(c.x + 316.0, y, c.b - 316.0 - 180.0, 34.0), wert, b.min, b.max, b.schritt);
+            ui.text(&ende, r(c.x + c.b - 170.0, y, 170.0, 34.0), 13.0, Lage::Rechts);
+            y += 44.0;
+        }
+        if let Some((min, max)) = grenzen.hoechstens {
+            let mut an = wahl.hoechstens > 0;
+            if ui.schalter(id("takt-hoechstens", 0), r(c.x, y, 290.0, 34.0), tx("Kerntakt begrenzen", "Limit core clock"), &mut an) {
+                // Etwas unter dem Höchstwert, damit der Schalter gleich etwas bewirkt
+                wahl.hoechstens = if an { (max * 9 / 10 / 15 * 15).max(min) } else { 0 };
+            }
+            if an && wahl.hoechstens > 0 {
+                ui.zahl("takt-max", 0, c.x + 316.0, y, &mut wahl.hoechstens, min, max, 15);
+                ui.text("MHz", r(c.x + 474.0, y, 60.0, 34.0), 13.0, Lage::Links);
+            }
+            y += 44.0;
+        }
+        if wahl != vorher {
+            (self.taktwahl, ui.nochmal) = (Some(wahl), true);
+        }
+
+        let laeuft = self.status.takt == Taktstand::Laeuft;
+        let leer = wahl == Taktung::default();
+        let offen = wahl != aktiv.unwrap_or_default() && !laeuft;
+        if ui.knopf(id("takt-anwenden", 0), r(c.x, y, 140.0, 34.0), tx("Anwenden", "Apply"), offen) && offen {
+            (self.k.grafik.takt, self.taktwahl, self.geaendert) = (wahl, None, true);
+            self.kern.takten(wahl);
+            self.status.takt = if leer { Taktstand::Aus } else { Taktstand::Laeuft };
+        }
+        let ruhe = leer && aktiv.is_none() && !laeuft;
+        if ui.knopf(id("takt-anwenden", 1), r(c.x + 150.0, y, 140.0, 34.0), tx("Zurücksetzen", "Reset"), false) && !ruhe {
+            (self.k.grafik.takt, self.taktwahl, self.geaendert) = (Taktung::default(), None, true);
+            self.kern.takten(Taktung::default());
+            self.status.takt = Taktstand::Aus;
+        }
+        let text: String = match &self.status.takt {
+            Taktstand::Laeuft => tx("Wird angewendet …", "Applying …").into(),
+            Taktstand::Fehler(e) => e.clone(),
+            Taktstand::Verloren => tx("Aus: Der Treiber hat neu gestartet, oder ein anderes Programm hat die Werte geändert. Nimm im Zweifel weniger.", "Off: the driver restarted, or another program changed the values. If in doubt, use less.").into(),
+            Taktstand::Gesperrt => tx("Nach einem Absturz nicht wieder angewendet. Nimm im Zweifel weniger.", "Not reapplied after a crash. If in doubt, use less.").into(),
+            Taktstand::Wartet => tx("Wartet, solange ein anderes Programm für die Grafikkarte läuft.", "Waiting while another graphics card tool is running.").into(),
+            _ if offen => tx("Gewählt, aber noch nicht angewendet.", "Selected, but not applied yet.").into(),
+            Taktstand::An(_) => tx("Angewendet.", "Applied.").into(),
+            Taktstand::Aus => tx("Die Karte läuft wie ab Werk.", "The card runs at factory settings.").into(),
+        };
+        let kurz = r(c.x + 304.0, y - 3.0, c.b - 304.0, 40.0);
+        if text.chars().count() > 70 { ui.absatz(&text, kurz, 12.5) } else { ui.leise(&text, r(kurz.x, y, kurz.b, 34.0), 12.5, Lage::Links) }
+        y += 42.0;
+        self.geaendert |= ui.schalter(id("takt-start", 0), r(c.x, y, c.b, 34.0), tx("Beim Start von Frostwave wieder anwenden", "Apply again when Frostwave starts"), &mut self.k.grafik.takt_beim_start);
+        let tipp = if grenzen.hoechstens.is_some() {
+            tx("In kleinen Schritten erhöhen und jedes Mal im Spiel testen. Kühler und leiser: Kerntakt etwas erhöhen und zugleich begrenzen, dann braucht die Karte für denselben Takt weniger Spannung. Beim Beenden gelten wieder die Werte ab Werk.", "Increase in small steps and test in a game each time. Cooler and quieter: raise the core clock a little and limit it at the same time, so the card needs less voltage for the same clock. Factory settings return when Frostwave closes.")
+        } else {
+            tx("In kleinen Schritten erhöhen und jedes Mal im Spiel testen. Beim Beenden gelten wieder die Werte ab Werk.", "Increase in small steps and test in a game each time. Factory settings return when Frostwave closes.")
+        };
+        ui.absatz(tipp, r(c.x, y + 42.0, c.b, 60.0), 12.5);
+        a.y + hoch + 16.0
     }
 
     fn grafikluefter(&mut self, ui: &mut Ui, a: R, grenzen: &Grenzen, soll: Option<i32>) -> f32 {
@@ -616,7 +706,7 @@ impl Ansicht {
         let (min, max) = (grenzen.prozent.0.max(20), grenzen.prozent.1.max(30));
         let schutz = tx("Ab 75 °C dreht Frostwave die Lüfter höher, ab 88 °C voll auf, auch wenn hier weniger eingestellt ist. Beim Beenden regelt wieder die Karte.", "From 75 °C Frostwave speeds the fans up, from 88 °C to full, even if less is set here. The card takes over again when Frostwave closes.");
         match art {
-            Luefterart::Automatik => ui.leise(tx("Frostwave liest nur mit und ändert nichts an der Karte.", "Frostwave only reads and changes nothing on the card."), r(c.x, y, c.b, 24.0), 12.5, Lage::Links),
+            Luefterart::Automatik => ui.leise(tx("Frostwave liest nur mit und ändert nichts an den Lüftern.", "Frostwave only reads and does not change the fans."), r(c.x, y, c.b, 24.0), 12.5, Lage::Links),
             Luefterart::Fest => {
                 ui.text(tx("Leistung in %", "Power in %"), r(c.x, y, 130.0, 34.0), 14.0, Lage::Links);
                 self.geaendert |= ui.zahl("grafik-prozent", 0, c.x + 132.0, y, &mut self.k.grafik.prozent, min, max, 5);

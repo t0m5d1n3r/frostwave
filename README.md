@@ -69,9 +69,10 @@ The ROG Azoth display works without Armoury Crate: live temperatures and load, c
 ### Graphics card, mouse and keyboard in one place
 
 - **Graphics card:** temperature, load, power and fan speed at a glance. On NVIDIA you can also set the fans, fixed or by your own curve, and the power limit. When it gets hot, Frostwave always speeds them up, and the card takes over again when Frostwave closes.
+- **Overclocking:** core and memory clock, temperature limit and maximum clock, on AMD and Intel also voltage, as far as the driver allows. You unlock it first. After a crash, Frostwave never reapplies anything by itself.
 - **Mouse and keyboard:** battery, DPI and polling rate without the vendor's software. Nothing changes until you confirm it with a click.
 
-Both are new and not yet tested on real devices.
+All of this is new and not yet tested on real devices.
 
 ### Looks like yours
 
@@ -132,8 +133,8 @@ Your report shows whether and how support for your device can be added.
 | 🧪 | NZXT Smart Device V2, RGB & Fan Controller | Fans | – | No |
 | 🧪 | NZXT Kraken X, Z, 2023 and Elite | Pump, and fans except on Kraken X | – | No |
 | 🧪 | About 170 ASUS motherboards, 300 to 500 series | Temperature only, if they use the same fan chip | – | Yes |
-| 🧪 | NVIDIA graphics cards of any brand with their own fans | Readings, fans, power limit | Through OpenRGB | Yes, the card controls its fans at first |
-| 🧪 | AMD and Intel graphics cards | Readings only | Through OpenRGB | Yes |
+| 🧪 | NVIDIA graphics cards of any brand with their own fans | Readings, fans, power limit, overclocking | Through OpenRGB | Yes, the card controls its fans at first |
+| 🧪 | AMD and Intel graphics cards | Readings; power limit and overclocking if the driver offers it | Through OpenRGB | Yes |
 
 **Mice and keyboards** (🧪, none of them tested on real devices yet)
 
@@ -150,7 +151,7 @@ Your report shows whether and how support for your device can be added.
 - Fans plugged into any other motherboard cannot be controlled. The fan chip is wired differently on every model, and a wrong value could stop a pump.
 - Curves and throttle guard need the processor temperature. Motherboards not listed above do not provide it, so Frostwave hides both there.
 - Devices without a switch are only detected, not controlled.
-- Graphics card: no overclocking and no voltages. Fans and power limit only work on NVIDIA, and only on the first card. If Frostwave is killed, the fans keep their last value until it starts again.
+- Graphics card: fans can only be set on NVIDIA, and Frostwave handles one card only. Voltage is missing on NVIDIA because NVIDIA publishes no command for it. On AMD, overclocking needs a card whose driver offers Overdrive 8. If Frostwave is killed, fans and clocks keep their last values until it starts again.
 - Mice and keyboards: while Razer Synapse, G HUB, iCUE, Armoury Crate or SteelSeries GG is running, Frostwave waits with that brand's devices. On Logitech mice, an onboard profile can override the values.
 - The Azoth display holds one animation at a time, in 16 shades of grey. Longer GIFs are reduced to 36 frames. Transferring a built-in animation is tested; loading your own GIF uses the same path but has not been tried on a real keyboard yet.
 
@@ -270,6 +271,7 @@ The project uses the `x86_64-pc-windows-gnu` target, which needs `dlltool.exe` i
 - [ckb-next](https://github.com/ckb-next/ckb-next): commands for Corsair (Bragi)
 - [libratbag](https://github.com/libratbag/libratbag): device tables and commands for ASUS and SteelSeries mice
 - [NVML](https://developer.nvidia.com/management-library-nvml): interface for NVIDIA graphics cards
+- [ADL](https://github.com/GPUOpen-LibrariesAndSDKs/display-library) and [IGCL](https://github.com/intel/drivers.gpu.control-library): overclocking interfaces of AMD and Intel
 - [rog-azoth-oled](https://github.com/awesomehy/rog-azoth-oled), rog-azoth-control and azoth-nn: commands for the ROG Azoth display
 - [Linux kernel](https://kernel.org): commands from corsair-cpro, nzxt-smart2, nzxt-kraken3 and nct6775
 - [ArduinoHidForWindows](https://github.com/microsoft/ArduinoHidForWindows): HID LampArray report layout

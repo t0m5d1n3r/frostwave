@@ -28,6 +28,7 @@ mod spiele;
 mod sprache;
 mod steuerungen;
 mod system;
+mod uebertakten;
 mod tinyuz;
 mod ui;
 mod usblicht;
@@ -861,11 +862,16 @@ fn bild_ausgeben(datei: &str, seite: usize, skin: usize, hoehe: usize, einzeln: 
             (a.status.cpu, a.status.pumpe_upm, a.status.pumpe_soll, a.status.luefter_soll) = (Some(47), Some(1523), 25, 800);
             a.status.geraete = geraete::muster();
             a.k.grafik.luefter = [konfig::Luefterart::Automatik, konfig::Luefterart::Fest, konfig::Luefterart::Kurve][zahl("--grafik").unwrap_or(2.0) as usize % 3];
+            let bereich = |min, max, schritt, normal, einheit| Some(uebertakten::Spielraum { min, max, schritt, normal, einheit });
             a.status.grafik = Some(kern::Grafikstand {
-                werte: grafik::Werte { temperatur: Some(52), auslastung: Some(23), takt: Some(1695), watt: Some(118), leistung: None, speicher: Some((5210, 24576)), luefter: Some(38), upm: Some(1120) },
-                grenzen: grafik::Grenzen { luefter: 2, prozent: (30, 100), leistung: Some((350_000, 100_000, 400_000)) },
+                werte: grafik::Werte { temperatur: Some(52), auslastung: Some(23), takt: Some(1695), speichertakt: Some(9751), watt: Some(118), leistung: None, speicher: Some((5210, 24576)), luefter: Some(38), upm: Some(1120) },
+                grenzen: grafik::Grenzen { luefter: 2, prozent: (30, 100), leistung: Some((350_000, 100_000, 400_000)), takt: [bereich(-1000, 1000, 5, 0, "MHz"), bereich(-2000, 6000, 50, 0, "MHz"), None, bereich(-18, 8, 1, 83, "°C")], hoechstens: Some((700, 2100)), ..Default::default() },
                 soll: Some(38),
             });
+            if std::env::args().any(|x| x == "--takt") {
+                let t = konfig::Taktung { kern: 120, speicher: 600, hoechstens: 1890, ..Default::default() };
+                (a.k.grafik.takt, a.k.grafik.takt_verstanden, a.status.takt) = (t, true, kern::Taktstand::An(t));
+            }
             a.status.eingaben = eingabe::muster();
             (a.status.anzeige, a.status.akku, a.k.anzeige.werte) = (vec![(0, Some(47)), (3, Some(52))], Some(82), vec![0, 3]);
             if std::env::args().any(|x| x == "--fremd") {

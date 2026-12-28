@@ -106,6 +106,18 @@ pub enum Luefterart {
     Kurve,
 }
 
+/// Übertaktung, gezählt ab der Vorgabe der Karte: 0 heißt „wie ab Werk“
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct Taktung {
+    pub kern: i32,
+    pub speicher: i32,
+    pub spannung: i32,
+    pub temperatur: i32,
+    /// Höchster Kerntakt in MHz; 0 = keine Grenze
+    pub hoechstens: i32,
+}
+
 /// Grafikkarte. Mit den Vorgaben schreibt Frostwave nichts an die Karte.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
@@ -116,11 +128,16 @@ pub struct Grafik {
     pub kurve: Vec<(i32, i32)>,
     /// Leistungsgrenze in Prozent der Vorgabe
     pub leistung: i32,
+    /// Zuletzt angewendete Werte; ohne `takt_beim_start` gelten sie nur, bis Frostwave endet
+    pub takt: Taktung,
+    pub takt_beim_start: bool,
+    /// Der Hinweis auf die Risiken ist bestätigt; vorher gibt es kein Übertakten
+    pub takt_verstanden: bool,
 }
 
 impl Default for Grafik {
     fn default() -> Self {
-        Grafik { luefter: Luefterart::Automatik, prozent: 50, kurve: vec![(45, 30), (60, 45), (72, 65), (83, 90)], leistung: 100 }
+        Grafik { luefter: Luefterart::Automatik, prozent: 50, kurve: vec![(45, 30), (60, 45), (72, 65), (83, 90)], leistung: 100, takt: Taktung::default(), takt_beim_start: false, takt_verstanden: false }
     }
 }
 

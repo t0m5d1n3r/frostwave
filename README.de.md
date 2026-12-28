@@ -69,9 +69,10 @@ Das Display der ROG Azoth läuft ohne Armoury Crate: Temperaturen und Auslastung
 ### Grafikkarte, Maus und Tastatur an einem Ort
 
 - **Grafikkarte:** Temperatur, Auslastung, Leistung und Drehzahl auf einen Blick. Bei NVIDIA stellst du auch die Lüfter, fest oder nach eigener Kurve, und die Leistungsgrenze. Bei Hitze dreht Frostwave immer auf, und beim Beenden regelt wieder die Karte.
+- **Übertakten:** Kern- und Speichertakt, Temperaturgrenze und Höchsttakt, bei AMD und Intel auch die Spannung, soweit der Treiber es erlaubt. Du schaltest es erst frei. Nach einem Absturz wendet Frostwave nichts von allein wieder an.
 - **Maus und Tastatur:** Akkustand, DPI und Abtastrate ohne das Programm des Herstellers. Geändert wird nur, was du mit einem Klick bestätigst.
 
-Beides ist neu und noch nicht an echten Geräten erprobt.
+Das alles ist neu und noch nicht an echten Geräten erprobt.
 
 ### Sieht nach dir aus
 
@@ -132,8 +133,8 @@ Mit deinem Bericht lässt sich prüfen, ob und wie dein Gerät eingebaut werden 
 | 🧪 | NZXT Smart Device V2, RGB & Fan Controller | Lüfter | – | Nein |
 | 🧪 | NZXT Kraken X, Z, 2023 und Elite | Pumpe, außer beim Kraken X auch Lüfter | – | Nein |
 | 🧪 | Rund 170 ASUS-Mainboards, 300er bis 500er Reihe | Nur Temperatur, falls derselbe Lüfterchip verbaut ist | – | Ja |
-| 🧪 | NVIDIA-Grafikkarten aller Marken mit eigenen Lüftern | Messwerte, Lüfter, Leistungsgrenze | Über OpenRGB | Ja, die Lüfter regelt zunächst die Karte |
-| 🧪 | Grafikkarten von AMD und Intel | Nur Messwerte | Über OpenRGB | Ja |
+| 🧪 | NVIDIA-Grafikkarten aller Marken mit eigenen Lüftern | Messwerte, Lüfter, Leistungsgrenze, Übertakten | Über OpenRGB | Ja, die Lüfter regelt zunächst die Karte |
+| 🧪 | Grafikkarten von AMD und Intel | Messwerte; Leistungsgrenze und Übertakten, wenn der Treiber es anbietet | Über OpenRGB | Ja |
 
 **Mäuse und Tastaturen** (🧪, alle noch nicht an echten Geräten getestet)
 
@@ -150,7 +151,7 @@ Mit deinem Bericht lässt sich prüfen, ob und wie dein Gerät eingebaut werden 
 - Lüfter an anderen Mainboards lassen sich nicht steuern. Der Lüfterchip ist bei jedem Modell anders belegt, und ein falscher Wert könnte eine Pumpe anhalten.
 - Kühlkurven und Drosselschutz brauchen die Prozessortemperatur. Auf Mainboards, die oben nicht genannt sind, ist sie nicht lesbar, deshalb blendet Frostwave beides dort aus.
 - Geräte ohne Schalter werden nur erkannt, nicht gesteuert.
-- Grafikkarte: Es gibt kein Übertakten und keine Spannungen. Lüfter und Leistungsgrenze gehen nur bei NVIDIA, und nur bei der ersten Karte. Wird Frostwave gewaltsam beendet, behalten die Lüfter ihren letzten Wert, bis Frostwave wieder startet.
+- Grafikkarte: Lüfter lassen sich nur bei NVIDIA stellen, und Frostwave bedient nur eine Karte. Die Spannung einer NVIDIA-Karte fehlt, weil NVIDIA dafür keinen Befehl veröffentlicht. Bei AMD geht das Übertakten nur mit Karten, deren Treiber Overdrive 8 anbietet. Wird Frostwave gewaltsam beendet, bleiben Lüfter und Takt auf ihrem letzten Wert, bis Frostwave wieder startet.
 - Mäuse und Tastaturen: Solange Razer Synapse, G HUB, iCUE, Armoury Crate oder SteelSeries GG laufen, wartet Frostwave bei den Geräten dieser Marke. Bei Logitech kann ein Profil im Speicher der Maus die Werte überschreiben.
 - Im Display der Azoth ist Platz für eine Animation, in 16 Graustufen. Längere GIFs werden auf 36 Bilder gekürzt. Getestet ist die Übertragung einer mitgelieferten Animation; eigene GIFs nehmen denselben Weg, wurden aber noch nicht an einer echten Tastatur ausprobiert.
 
@@ -270,6 +271,7 @@ Das Projekt nutzt das Ziel `x86_64-pc-windows-gnu`, dafür muss `dlltool.exe` im
 - [ckb-next](https://github.com/ckb-next/ckb-next): Befehle für Corsair (Bragi)
 - [libratbag](https://github.com/libratbag/libratbag): Gerätetabellen und Befehle für ASUS- und SteelSeries-Mäuse
 - [NVML](https://developer.nvidia.com/management-library-nvml): Schnittstelle für NVIDIA-Grafikkarten
+- [ADL](https://github.com/GPUOpen-LibrariesAndSDKs/display-library) und [IGCL](https://github.com/intel/drivers.gpu.control-library): Schnittstellen zum Übertakten von AMD und Intel
 - [rog-azoth-oled](https://github.com/awesomehy/rog-azoth-oled), rog-azoth-control und azoth-nn: Befehle für das Display der ROG Azoth
 - [Linux-Kernel](https://kernel.org): Befehle aus corsair-cpro, nzxt-smart2, nzxt-kraken3 und nct6775
 - [ArduinoHidForWindows](https://github.com/microsoft/ArduinoHidForWindows): Aufbau der Berichte von HID LampArray

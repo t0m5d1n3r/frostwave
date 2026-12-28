@@ -1,10 +1,9 @@
-//! Grafikkarte: Messwerte, Lüfter und Leistungsgrenze.
+//! Grafikkarte: Messwerte, Lüfter, Leistungsgrenze und Takt.
 //!
 //! NVIDIA über NVML, die Bibliothek, die mit jedem Treiber kommt; die Marke der Karte spielt dabei keine Rolle. Bei AMD
-//! und Intel liest Frostwave die Werte, die auch der Task-Manager zeigt (D3DKMT), und stellt nichts.
-//! Takt und Spannung bleiben mit Absicht außen vor.
+//! und Intel liest Frostwave die Werte, die auch der Task-Manager zeigt (D3DKMT); gestellt wird dort über `uebertakten`.
 
-use crate::{konfig::{kurvenwert, Grafik, Luefterart}, sprache::{tf, tx}, system::{Bibliothek, Ergebnis}};
+use crate::{konfig::{kurvenwert, Grafik, Luefterart, Taktung}, sprache::{tf, tx}, system::{Bibliothek, Ergebnis}, uebertakten::{Adl, Spielraum, Igcl, Stell, Stellwerk, STELLEN}};
 use std::{ffi::c_void, ptr::null_mut, sync::Mutex};
 
 type Griff = *mut c_void;
@@ -16,6 +15,7 @@ pub struct Werte {
     pub auslastung: Option<i32>,
     /// MHz
     pub takt: Option<i32>,
+    pub speichertakt: Option<i32>,
     pub watt: Option<i32>,
     /// Anteil der vorgesehenen Leistung, wo es keine Watt gibt
     pub leistung: Option<i32>,
@@ -33,8 +33,19 @@ pub struct Grenzen {
     pub prozent: (i32, i32),
     /// Vorgabe, kleinste und größte Leistungsgrenze in Milliwatt
     pub leistung: Option<(u32, u32, u32)>,
+    /// Der Treiber nennt die Leistung nur in Prozent; dann steht oben Tausendstel Prozent
+    pub nur_prozent: bool,
+    /// In der Reihenfolge von STELLEN
+    pub takt: [Option<Spielraum>; 4],
+    pub hoechstens: Option<(i32, i32)>,
 }
 impl Grenzen {
+    pub fn stellbar(&self) -> bool {
+        self.luefter > 0 || self.leistung_prozent().is_some() || self.uebertaktbar()
+    }
+    pub fn uebertaktbar(&self) -> bool {
+        self.takt.iter().any(|t| t.is_some()) || self.hoechstens.is_some()
+    }
     /// Leistungsgrenze in Prozent der Vorgabe: kleinster und größter Wert
     pub fn leistung_prozent(&self) -> Option<(i32, i32)> {
         let (normal, min, max) = self.leistung.filter(|l| l.0 > 0 && l.1 < l.2)?;
@@ -78,6 +89,17 @@ struct Drehzahl {
     upm: u32,
 }
 
+/// nvmlClockOffset_v1_t
+#[repr(C)]
+struct Versatz {
+    version: u32,
+    art: u32,
+    zustand: u32,
+    jetzt: i32,
+    min: i32,
+    max: i32,
+}
+
 struct Nvml {
     karte: Griff,
     schluss: unsafe extern "C" fn() -> Rueck,
@@ -97,6 +119,15 @@ struct Nvml {
     grenze_normal: Option<Frage<u32>>,
     grenze_bereich: Option<unsafe extern "C" fn(Griff, *mut u32, *mut u32) -> Rueck>,
     grenze_setzen: Option<unsafe extern "C" fn(Griff, u32) -> Rueck>,
+    versatz: Option<Frage<Versatz>>,
+    versatz_setzen: Option<Frage<Versatz>>,
+    /// Bis Treiber 555: je Kern und Speicher Bereich, lesen und setzen
+    versatz_alt: [(Option<unsafe extern "C" fn(Griff, *mut i32, *mut i32) -> Rueck>, Option<Frage<i32>>, Option<unsafe extern "C" fn(Griff, i32) -> Rueck>); 2],
+    schwelle: Option<unsafe extern "C" fn(Griff, u32, *mut i32) -> Rueck>,
+    schwelle_setzen: Option<unsafe extern "C" fn(Griff, u32, *mut i32) -> Rueck>,
+    takt_bereich: Option<unsafe extern "C" fn(Griff, u32, u32, *mut u32, *mut u32) -> Rueck>,
+    takt_fest: Option<unsafe extern "C" fn(Griff, u32, u32) -> Rueck>,
+    takt_frei: Option<unsafe extern "C" fn(Griff) -> Rueck>,
 }
 impl Drop for Nvml {
     fn drop(&mut self) {
@@ -146,6 +177,17 @@ impl Nvml {
                 grenze_normal: f!(c"nvmlDeviceGetPowerManagementDefaultLimit"),
                 grenze_bereich: f!(c"nvmlDeviceGetPowerManagementLimitConstraints"),
                 grenze_setzen: f!(c"nvmlDeviceSetPowerManagementLimit"),
+                versatz: f!(c"nvmlDeviceGetClockOffsets"),
+                versatz_setzen: f!(c"nvmlDeviceSetClockOffsets"),
+                versatz_alt: [
+                    (f!(c"nvmlDeviceGetGpcClkMinMaxVfOffset"), f!(c"nvmlDeviceGetGpcClkVfOffset"), f!(c"nvmlDeviceSetGpcClkVfOffset")),
+                    (f!(c"nvmlDeviceGetMemClkMinMaxVfOffset"), f!(c"nvmlDeviceGetMemClkVfOffset"), f!(c"nvmlDeviceSetMemClkVfOffset")),
+                ],
+                schwelle: f!(c"nvmlDeviceGetTemperatureThreshold"),
+                schwelle_setzen: f!(c"nvmlDeviceSetTemperatureThreshold"),
+                takt_bereich: f!(c"nvmlDeviceGetMinMaxClockOfPState"),
+                takt_fest: f!(c"nvmlDeviceSetGpuLockedClocks"),
+                takt_frei: f!(c"nvmlDeviceResetGpuLockedClocks"),
             };
             (finden(0, &mut n.karte) == 0).then_some(n)
         }
@@ -158,12 +200,13 @@ impl Nvml {
 
     fn werte(&self) -> Werte {
         let k = self.karte;
-        let (mut t, mut last, mut takt, mut sp) = (0, [0; 2], 0, [0u64; 3]);
+        let (mut t, mut last, mut takt, mut speichertakt, mut sp) = (0, [0; 2], 0, 0, [0u64; 3]);
         unsafe {
             Werte {
                 temperatur: ((self.temperatur)(k, 0, &mut t) == 0).then_some(t as i32).filter(|t| (1..=130).contains(t)),
                 auslastung: ((self.auslastung)(k, &mut last) == 0).then_some(last[0] as i32),
                 takt: ((self.takt)(k, 0, &mut takt) == 0).then_some(takt as i32),
+                speichertakt: ((self.takt)(k, 2, &mut speichertakt) == 0).then_some(speichertakt as i32),
                 watt: self.zahl(self.watt).map(|w| (w as i32 + 500) / 1000),
                 leistung: None,
                 speicher: self.speicher.filter(|f| f(k, &mut sp) == 0).map(|_| ((sp[2] >> 20) as i32, (sp[0] >> 20) as i32)),
@@ -183,11 +226,119 @@ impl Nvml {
         let (mut min, mut max) = (0, 0);
         // Ohne den Rückweg zur Automatik stellt Frostwave die Lüfter gar nicht erst
         let stellbar = self.luefter_setzen.is_some() && self.luefter_frei.is_some() && self.luefter_grenzen.is_some_and(|f| unsafe { f(self.karte, &mut min, &mut max) } == 0) && max > min && max <= 100;
-        let leistung = self.grenze_setzen.and(self.zahl(self.grenze_normal)).and_then(|normal| {
-            let (mut a, mut b) = (0, 0);
-            self.grenze_bereich.filter(|f| unsafe { f(self.karte, &mut a, &mut b) } == 0).map(|_| (normal, a, b))
-        });
-        Grenzen { luefter: if stellbar { self.zahl(self.luefter_zahl).unwrap_or(0) } else { 0 }, prozent: (min as i32, max as i32), leistung }
+        Grenzen { luefter: if stellbar { self.zahl(self.luefter_zahl).unwrap_or(0) } else { 0 }, prozent: (min as i32, max as i32), ..Default::default() }
+    }
+
+    /// Versatz des Kerns (0) oder Speichers (2) in der höchsten Leistungsstufe: jetzt, kleinster, größter
+    fn versatz(&self, art: u32) -> Option<(i32, i32, i32)> {
+        let mut v = Versatz { version: VERSATZ_VERSION, art, zustand: 0, jetzt: 0, min: 0, max: 0 };
+        if self.versatz_setzen.is_some() && self.versatz.is_some_and(|f| unsafe { f(self.karte, &mut v) } == 0) {
+            return Some((v.jetzt, v.min, v.max));
+        }
+        let (bereich, lesen, setzen) = self.versatz_alt[art as usize / 2];
+        setzen?;
+        let (mut jetzt, mut min, mut max) = (0, 0, 0);
+        (unsafe { bereich?(self.karte, &mut min, &mut max) == 0 && lesen?(self.karte, &mut jetzt) == 0 }).then_some((jetzt, min, max))
+    }
+    fn schwelle(&self, art: u32) -> Option<i32> {
+        let mut t = 0;
+        (unsafe { self.schwelle?(self.karte, art, &mut t) } == 0).then_some(t)
+    }
+}
+const VERSATZ_VERSION: u32 = size_of::<Versatz>() as u32 | 1 << 24;
+// nvmlTemperatureThresholds_t
+const ZIEL_MIN: u32 = 4;
+const ZIEL_JETZT: u32 = 5;
+const ZIEL_MAX: u32 = 6;
+
+/// Temperaturgrenze, bevor Frostwave sie zum ersten Mal ändert. NVML verrät die Vorgabe nicht.
+static TEMPERATUR_VORGABE: Mutex<Option<i32>> = Mutex::new(None);
+pub fn temperatur_vorgabe() -> Option<i32> {
+    *TEMPERATUR_VORGABE.lock().unwrap_or_else(|e| e.into_inner())
+}
+/// Aus dem letzten Lauf, wenn der nicht sauber endete
+pub fn temperatur_vorgabe_setzen(t: i32) {
+    *TEMPERATUR_VORGABE.lock().unwrap_or_else(|e| e.into_inner()) = Some(t);
+}
+
+impl Stellwerk for Nvml {
+    fn bereich(&self, s: Stell) -> Option<Spielraum> {
+        match s {
+            Stell::Kern | Stell::Speicher => {
+                let (art, schritt) = if s == Stell::Kern { (0, 5) } else { (2, 50) };
+                let (_, min, max) = self.versatz(art)?;
+                (min <= 0 && max >= 0 && min < max).then_some(Spielraum { min, max, schritt, normal: 0, einheit: "MHz" })
+            }
+            // Nur über nicht dokumentierte Befehle möglich
+            Stell::Spannung => None,
+            Stell::Temperatur => {
+                self.schwelle_setzen?;
+                let (min, max, jetzt) = (self.schwelle(ZIEL_MIN)?, self.schwelle(ZIEL_MAX)?, self.schwelle(ZIEL_JETZT)?);
+                let normal = *TEMPERATUR_VORGABE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert(jetzt);
+                (min < max && max <= 110 && (min..=max).contains(&normal)).then_some(Spielraum { min: min - normal, max: max - normal, schritt: 1, normal, einheit: "°C" })
+            }
+        }
+    }
+    fn lesen(&self, s: Stell) -> Option<i32> {
+        match s {
+            Stell::Kern => Some(self.versatz(0)?.0),
+            Stell::Speicher => Some(self.versatz(2)?.0),
+            Stell::Spannung => None,
+            Stell::Temperatur => Some(self.schwelle(ZIEL_JETZT)? - temperatur_vorgabe()?),
+        }
+    }
+    fn setzen(&self, s: Stell, wert: i32) -> Ergebnis<()> {
+        let k = self.karte;
+        let f = match s {
+            Stell::Kern | Stell::Speicher => {
+                let art = if s == Stell::Kern { 0 } else { 2 };
+                let mut v = Versatz { version: VERSATZ_VERSION, art, zustand: 0, jetzt: wert, min: 0, max: 0 };
+                match (self.versatz_setzen, self.versatz_alt[art as usize / 2].2) {
+                    (Some(f), alt) => match (unsafe { f(k, &mut v) }, alt) {
+                        // Ältere Karten kennen nur den alten Befehl
+                        (3, Some(alt)) => unsafe { alt(k, wert) },
+                        (f, _) => f,
+                    },
+                    (None, Some(alt)) => unsafe { alt(k, wert) },
+                    _ => 0,
+                }
+            }
+            Stell::Spannung => 0,
+            Stell::Temperatur => match (self.schwelle_setzen, temperatur_vorgabe()) {
+                (Some(f), Some(normal)) => unsafe { f(k, ZIEL_JETZT, &mut (normal + wert)) },
+                _ => 0,
+            },
+        };
+        if f == 0 { Ok(()) } else { Err(nvml_fehler(&tf!("{} lässt sich nicht stellen", "{} cannot be set", s.name()), f)) }
+    }
+    fn hoechstens_bereich(&self) -> Option<(i32, i32)> {
+        self.takt_fest.and(self.takt_frei)?;
+        let (mut min, mut max) = (0, 0);
+        (unsafe { self.takt_bereich?(self.karte, 0, 0, &mut min, &mut max) } == 0 && max >= 600 && max < 10_000).then_some(((max as i32 / 3).max(300), max as i32))
+    }
+    fn hoechstens(&self, mhz: Option<i32>) -> Ergebnis<()> {
+        // Nach unten bleibt alles offen, sonst käme die Karte nie zur Ruhe
+        const LEERLAUF: u32 = 210;
+        let f = match (mhz, self.takt_fest, self.takt_frei) {
+            (Some(m), Some(f), _) => unsafe { f(self.karte, LEERLAUF, m as u32) },
+            (None, _, Some(f)) => unsafe { f(self.karte) },
+            _ => 0,
+        };
+        if f == 0 { Ok(()) } else { Err(nvml_fehler(tx("Der Höchsttakt lässt sich nicht stellen", "The maximum clock cannot be set"), f)) }
+    }
+    fn leistung_bereich(&self) -> Option<(u32, u32, u32)> {
+        let normal = self.grenze_setzen.and(self.zahl(self.grenze_normal))?;
+        let (mut a, mut b) = (0, 0);
+        (unsafe { self.grenze_bereich?(self.karte, &mut a, &mut b) } == 0).then_some((normal, a, b))
+    }
+    fn leistung_lesen(&self) -> Option<u32> {
+        self.zahl(self.grenze)
+    }
+    fn leistung_setzen(&self, wert: u32) -> Ergebnis<()> {
+        match self.grenze_setzen.map_or(0, |f| unsafe { f(self.karte, wert) }) {
+            0 => Ok(()),
+            f => Err(nvml_fehler(tx("Die Leistungsgrenze lässt sich nicht stellen", "The power limit cannot be set"), f)),
+        }
     }
 }
 
@@ -287,6 +438,11 @@ impl Kernelwerte {
         }
     }
 
+    fn bus(&self) -> Option<u32> {
+        const ADRESSE: u32 = 6;
+        self.holen::<[u32; 3]>(ADRESSE).map(|a| a[0])
+    }
+
     fn werte(&self) -> Werte {
         const KARTE: u32 = 62;
         const EINHEIT: u32 = 61;
@@ -302,6 +458,7 @@ fn kernel_umrechnen(k: &Kartenwerte) -> Werte {
     Werte {
         temperatur,
         leistung: Some((k.leistung.min(5000) as i32 + 5) / 10).filter(|l| *l > 0),
+        speichertakt: Some((k.speichertakt[0] / 1_000_000) as i32).filter(|t| (1..100_000).contains(t)),
         upm: Some(k.upm.min(20_000) as i32).filter(|u| *u > 0 || temperatur.is_some()),
         ..Default::default()
     }
@@ -316,6 +473,8 @@ enum Quelle {
 
 pub struct Karte {
     quelle: Quelle,
+    /// AMD oder Intel, wenn deren Treiber etwas stellen lässt
+    fremd: Option<Box<dyn Stellwerk>>,
     pub name: String,
     pub grenzen: Grenzen,
 }
@@ -326,16 +485,74 @@ impl Karte {
         if let Some(n) = Nvml::neu() {
             let mut p = [0u8; 96];
             let name = n.name.filter(|f| unsafe { f(n.karte, p.as_mut_ptr(), p.len() as u32) } == 0).map(|_| String::from_utf8_lossy(p.split(|&b| b == 0).next().unwrap_or(&[])).into_owned());
-            let grenzen = n.grenzen();
+            let mut grenzen = n.grenzen();
+            stellwerk_fragen(&mut grenzen, &n);
             let name = name.map_or("NVIDIA".into(), |n| if n.contains("NVIDIA") { n } else { format!("NVIDIA {n}") });
-            return Some(Karte { quelle: Quelle::Nvidia(n), name, grenzen });
+            return Some(Karte { quelle: Quelle::Nvidia(n), fremd: None, name, grenzen });
         }
         let (k, name) = Kernelwerte::neu()?;
-        Some(Karte { quelle: Quelle::Kernel(k), name: if name.is_empty() { tx("Grafikkarte", "Graphics card").into() } else { name }, grenzen: Default::default() })
+        let mut grenzen = Grenzen::default();
+        let mut fremd: Option<Box<dyn Stellwerk>> = None;
+        if let Some(bus) = k.bus() {
+            if let Some(a) = Adl::neu(bus) {
+                grenzen.nur_prozent = true;
+                fremd = Some(Box::new(a));
+            } else if let Some(i) = Igcl::neu(bus) {
+                grenzen.nur_prozent = !i.in_watt();
+                fremd = Some(Box::new(i));
+            }
+        }
+        if let Some(f) = &fremd {
+            stellwerk_fragen(&mut grenzen, f.as_ref());
+        }
+        Some(Karte { quelle: Quelle::Kernel(k), fremd, name: if name.is_empty() { tx("Grafikkarte", "Graphics card").into() } else { name }, grenzen })
     }
 
-    pub fn nvidia(&self) -> bool {
-        matches!(self.quelle, Quelle::Nvidia(_))
+    fn stellwerk(&self) -> Option<&dyn Stellwerk> {
+        match &self.quelle {
+            Quelle::Nvidia(n) => Some(n),
+            Quelle::Kernel(_) => self.fremd.as_deref(),
+        }
+    }
+
+    /// Abstand zur Vorgabe, wie er gerade in der Karte steht
+    pub fn takt_lesen(&self, s: Stell) -> Option<i32> {
+        self.stellwerk()?.lesen(s)
+    }
+
+    /// Stellt einen Wert und liest ihn zurück. 0 ist die Vorgabe.
+    pub fn takt_setzen(&self, s: Stell, wert: i32) -> Ergebnis<Option<i32>> {
+        let Some(w) = self.stellwerk().filter(|_| self.grenzen.takt[s as usize].is_some()) else { return Ok(None) };
+        w.setzen(s, wert)?;
+        let ist = w.lesen(s);
+        if wert != 0 && ist == Some(0) {
+            return Err(tf!("{}: Die Karte hat den Wert nicht angenommen", "{}: the card did not accept the value", s.name()));
+        }
+        Ok(ist)
+    }
+
+    /// Höchster Kerntakt; 0 hebt die Grenze auf
+    pub fn hoechstens_setzen(&self, mhz: i32) -> Ergebnis<()> {
+        self.stellwerk().filter(|_| self.grenzen.hoechstens.is_some()).map_or(Ok(()), |w| w.hoechstens((mhz > 0).then_some(mhz)))
+    }
+
+    /// Stellt alles, was sich zwischen den beiden Einstellungen unterscheidet. `vorher` erfährt es vor jedem Befehl.
+    pub fn takten(&self, alt: &Taktung, neu: &Taktung, mut vorher: impl FnMut(Option<Stell>)) -> Ergebnis<()> {
+        // Erst die Grenze, dann der Takt: So läuft die Karte nie kurz mit mehr als gewünscht
+        if neu.hoechstens != alt.hoechstens && neu.hoechstens > 0 {
+            vorher(None);
+            self.hoechstens_setzen(neu.hoechstens)?;
+        }
+        for s in STELLEN {
+            if alt.wert(s) != neu.wert(s) {
+                vorher(Some(s));
+                self.takt_setzen(s, neu.wert(s))?;
+            }
+        }
+        if neu.hoechstens != alt.hoechstens && neu.hoechstens == 0 {
+            self.hoechstens_setzen(0)?;
+        }
+        Ok(())
     }
 
     pub fn werte(&self) -> Werte {
@@ -376,16 +593,16 @@ impl Karte {
 
     /// Leistungsgrenze in Prozent der Vorgabe. Ergebnis: Wurde etwas geändert?
     pub fn leistung_setzen(&self, prozent: i32) -> Ergebnis<bool> {
-        let Quelle::Nvidia(n) = &self.quelle else { return Ok(false) };
-        let (Some(setzen), Some(mw)) = (n.grenze_setzen, self.grenzen.milliwatt(prozent)) else { return Ok(false) };
-        if n.zahl(n.grenze) == Some(mw) {
+        let (Some(w), Some(mw)) = (self.stellwerk(), self.grenzen.milliwatt(prozent)) else { return Ok(false) };
+        if w.leistung_lesen() == Some(mw) {
             return Ok(false);
         }
-        match unsafe { setzen(n.karte, mw) } {
-            0 => Ok(true),
-            f => Err(nvml_fehler(tx("Die Leistungsgrenze lässt sich nicht stellen", "The power limit cannot be set"), f)),
-        }
+        w.leistung_setzen(mw).map(|_| true)
     }
+}
+
+fn stellwerk_fragen(g: &mut Grenzen, w: &dyn Stellwerk) {
+    (g.leistung, g.takt, g.hoechstens) = (w.leistung_bereich(), STELLEN.map(|s| w.bereich(s)), w.hoechstens_bereich());
 }
 
 struct Notfall {
@@ -446,6 +663,7 @@ mod tests {
     #[test]
     fn werte_anderer_hersteller() {
         // So lang müssen die Strukturen aus d3dkmthk.h sein, sonst lehnt Windows die Abfrage ab
+        assert_eq!((size_of::<Versatz>(), VERSATZ_VERSION), (24, 0x100_0018));
         assert_eq!((size_of::<Kartenwerte>(), size_of::<Einheitwerte>(), size_of::<Adapter>(), size_of::<Adapterfrage>()), (64, 56, 20, 24));
         let w = kernel_umrechnen(&Kartenwerte { temperatur: 634, upm: 0, leistung: 455, ..Default::default() });
         assert_eq!((w.temperatur, w.upm, w.leistung), (Some(63), Some(0), Some(46)));

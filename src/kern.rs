@@ -2,9 +2,9 @@
 //! RAM und Tastatur; jedes Gerät wird nur von genau einem davon angesprochen.
 
 use crate::sprache::{self, tf, tx};
-use crate::{anzeige::{self, Messgeraet}, drossel::Drosselschutz, effekte::{self, Animation}, eingabe::{self, Eingabe, Teilgeraet}, geraete::{self, Geraet, Weg}, grafik::{self, Karte}, konfig::*, lamparray::{self, LampArray}, luefter::*, openrgb::{OpenRgb, Regler, PORT}, ram::{self, RamLicht}, spiele::Spielerkennung, steuerungen::Steuerung, system::*, usblicht::{Aura, Tastatur, SPALTEN}};
+use crate::{anzeige::{self, Messgeraet}, drossel::Drosselschutz, effekte::{self, Animation}, eingabe::{self, Eingabe, Teilgeraet}, geraete::{self, Geraet, Weg}, grafik::{self, Karte}, konfig::*, lamparray::{self, LampArray}, luefter::*, openrgb::{OpenRgb, Regler, PORT}, ram::{self, RamLicht}, spiele::Spielerkennung, steuerungen::Steuerung, system::*, uebertakten::{Stell, STELLEN}, usblicht::{Aura, Tastatur, SPALTEN}};
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     fs,
     io::Write,
     path::PathBuf,
@@ -62,6 +62,7 @@ pub struct Status {
     pub freie: Vec<Freie>,
     pub kopplung: Koppelstand,
     pub grafik: Option<Grafikstand>,
+    pub takt: Taktstand,
     pub eingaben: Vec<Eingabestand>,
     /// Letzte Änderung an einer Maus oder Tastatur: Kennung, Nummer und wie es ausging
     pub eingabe: (String, u8, Koppelstand),
@@ -73,6 +74,22 @@ pub struct Grafikstand {
     pub grenzen: grafik::Grenzen,
     /// Von Frostwave eingestellte Lüfterleistung; None = die Karte regelt selbst
     pub soll: Option<i32>,
+}
+
+/// Wie es um die Übertaktung der Grafikkarte steht
+#[derive(Clone, Default, PartialEq, Debug)]
+pub enum Taktstand {
+    #[default]
+    Aus,
+    Laeuft,
+    An(Taktung),
+    /// Ein anderes Programm für die Grafikkarte läuft
+    Wartet,
+    /// Die Karte steht von allein nicht mehr auf den Werten
+    Verloren,
+    /// Nach einem Absturz nicht wieder angewendet
+    Gesperrt,
+    Fehler(String),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -150,6 +167,8 @@ pub struct Kern {
     /// Gewünschte Änderung an Maus oder Tastatur: Kennung, Nummer, DPI, Abtastrate
     eingabe: Mutex<Option<(String, u8, Option<i32>, Option<i32>)>>,
     eingabe_wecken: Ereignis,
+    /// Gewünschte Übertaktung; None = Karte läuft wie ab Werk
+    taktwunsch: Mutex<Option<Taktung>>,
     /// Bis wann die Seite mit Maus und Tastatur offen ist; so lange kommen die Werte öfter
     eingabe_offen: Mutex<Option<Instant>>,
 }
@@ -247,6 +266,7 @@ impl Kern {
             kopplung: Default::default(),
             eingabe: Default::default(),
             eingabe_wecken: Ereignis::neu(false),
+            taktwunsch: Default::default(),
             eingabe_offen: Default::default(),
         });
         if let Err(e) = geladen {
@@ -295,6 +315,22 @@ impl Kern {
         self.status.lock().unwrap().eingabe = (id.clone(), nr, Koppelstand::Laeuft);
         *self.eingabe.lock().unwrap() = Some((id, nr, dpi, hz));
         self.eingabe_wecken.setzen();
+    }
+    /// Übertaktet die Grafikkarte; mit den Vorgaben läuft sie wieder wie ab Werk.
+    pub fn takten(&self, t: Taktung) {
+        self.takt_sperren(false);
+        let an = t != Taktung::default();
+        *self.taktwunsch.lock().unwrap() = an.then_some(t);
+        self.status.lock().unwrap().takt = if an { Taktstand::Laeuft } else { Taktstand::Aus };
+    }
+    fn sperrdatei(&self) -> PathBuf {
+        self.ordner.join("uebertakten-gesperrt.txt")
+    }
+    fn takt_gesperrt(&self) -> bool {
+        self.sperrdatei().exists()
+    }
+    fn takt_sperren(&self, ja: bool) {
+        drop(if ja { fs::write(self.sperrdatei(), "") } else { fs::remove_file(self.sperrdatei()) });
     }
     /// Die Seite mit Maus und Tastatur ist gerade zu sehen.
     pub fn eingabe_ansehen(&self) {
@@ -1160,35 +1196,162 @@ fn openrgb_schleife(k: Arc<Kern>) {
 /// nächste Start die Karte frei.
 struct Uebernommen {
     datei: PathBuf,
-    luefter: bool,
-    leistung: bool,
+    teile: BTreeSet<&'static str>,
+    /// Damit derselbe Fehler nicht alle zwei Sekunden im Protokoll steht
+    fehler: Option<String>,
+}
+const LUEFTER: &str = "luefter";
+const LEISTUNGSGRENZE: &str = "leistung";
+const HOECHSTTAKT: &str = "hoechstens";
+fn teil(s: Stell) -> &'static str {
+    ["kern", "speicher", "spannung", "temperatur"][s as usize]
 }
 impl Uebernommen {
     fn neu(datei: PathBuf) -> Uebernommen {
         let t = fs::read_to_string(&datei).unwrap_or_default();
-        Uebernommen { luefter: t.contains("luefter"), leistung: t.contains("leistung"), datei }
+        let mut teile = BTreeSet::new();
+        for wort in t.split_whitespace() {
+            let (name, wert) = wort.split_once('=').unwrap_or((wort, ""));
+            teile.extend([LUEFTER, LEISTUNGSGRENZE, HOECHSTTAKT].into_iter().chain(STELLEN.map(teil)).find(|n| *n == name));
+            if let (true, Ok(t)) = (name == teil(Stell::Temperatur), wert.parse()) {
+                grafik::temperatur_vorgabe_setzen(t);
+            }
+        }
+        Uebernommen { teile, datei, fehler: None }
     }
-    fn merken(&mut self, luefter: bool, leistung: bool) {
-        if (luefter, leistung) == (self.luefter, self.leistung) {
+    fn hat(&self, teil: &str) -> bool {
+        self.teile.contains(teil)
+    }
+    fn takt(&self) -> bool {
+        self.hat(HOECHSTTAKT) || STELLEN.iter().any(|s| self.hat(teil(*s)))
+    }
+    /// Vor dem ersten Befehl mit `true` aufrufen, nach der Rückgabe mit `false`
+    fn merken(&mut self, name: &'static str, ja: bool) {
+        if !(if ja { self.teile.insert(name) } else { self.teile.remove(name) }) {
             return;
         }
-        (self.luefter, self.leistung) = (luefter, leistung);
-        drop(if luefter || leistung { fs::write(&self.datei, format!("{}{}", if luefter { "luefter " } else { "" }, if leistung { "leistung" } else { "" })) } else { fs::remove_file(&self.datei) });
+        let worte: Vec<String> = self.teile.iter().map(|n| match grafik::temperatur_vorgabe().filter(|_| *n == teil(Stell::Temperatur)) {
+            Some(t) => format!("{n}={t}"),
+            None => n.to_string(),
+        }).collect();
+        // Bis auf die Platte, denn gleich darauf könnte der PC einfrieren
+        drop(if worte.is_empty() { fs::remove_file(&self.datei) } else { fs::File::create(&self.datei).and_then(|mut f| f.write_all(worte.join(" ").as_bytes()).and_then(|_| f.sync_all())) });
+    }
+    fn melden(&mut self, k: &Kern, ergebnis: Ergebnis<()>) {
+        let fehler = ergebnis.err();
+        if let Some(e) = fehler.as_ref().filter(|e| self.fehler.as_ref() != Some(e)) {
+            k.log(&tf!("FEHLER Grafikkarte: {e}", "ERROR Graphics card: {e}"));
+        }
+        self.fehler = fehler;
     }
     fn luefter_freigeben(&mut self, karte: &Karte) -> Ergebnis<()> {
-        if self.luefter {
+        if self.hat(LUEFTER) {
             karte.luefter_freigeben()?;
-            self.merken(false, self.leistung);
+            self.merken(LUEFTER, false);
         }
         Ok(())
     }
-    fn alles_freigeben(&mut self, karte: &Karte) -> Ergebnis<()> {
-        let luefter = self.luefter_freigeben(karte);
-        if self.leistung {
+    fn leistung_freigeben(&mut self, karte: &Karte) -> Ergebnis<()> {
+        if self.hat(LEISTUNGSGRENZE) {
             karte.leistung_setzen(100)?;
-            self.merken(self.luefter, false);
+            self.merken(LEISTUNGSGRENZE, false);
         }
-        luefter
+        Ok(())
+    }
+    /// Alles versuchen, auch wenn etwas scheitert; gemeldet wird der erste Fehler
+    fn takt_freigeben(&mut self, karte: &Karte) -> Ergebnis<()> {
+        let mut ergebnis = Ok(());
+        for s in STELLEN.into_iter().filter(|s| self.hat(teil(*s))).collect::<Vec<_>>() {
+            match karte.takt_setzen(s, 0) {
+                Ok(_) => self.merken(teil(s), false),
+                Err(e) => ergebnis = ergebnis.and(Err(e)),
+            }
+        }
+        if self.hat(HOECHSTTAKT) {
+            match karte.hoechstens_setzen(0) {
+                Ok(()) => self.merken(HOECHSTTAKT, false),
+                Err(e) => ergebnis = ergebnis.and(Err(e)),
+            }
+        }
+        ergebnis
+    }
+    fn alles_freigeben(&mut self, karte: &Karte) -> Ergebnis<()> {
+        // Zuerst der Takt: Die Lüfter bleiben oben, bis die Karte wieder normal läuft
+        let takt = self.takt_freigeben(karte);
+        let leistung = self.leistung_freigeben(karte);
+        self.luefter_freigeben(karte).and(takt).and(leistung)
+    }
+}
+
+/// Angewendete Übertaktung und was die Karte danach gemeldet hat
+type Angewendet = Option<(Taktung, [Option<i32>; 4])>;
+
+/// Eine Runde der Übertaktung.
+///
+/// Friert der PC ein oder startet der Treiber neu, war die Einstellung wohl zu hoch. Dann wendet Frostwave sie nicht von
+/// allein wieder an, auch nicht beim nächsten Start; erst ein neuer Klick auf Anwenden hebt die Sperre auf.
+fn takt_regeln(k: &Kern, karte: &Karte, steuern: bool, blockiert: bool, hat: &mut Uebernommen, ist: &mut Angewendet) {
+    let gewaehlt = *k.taktwunsch.lock().unwrap();
+    let wunsch = gewaehlt.filter(|_| steuern && !blockiert).map(|t| t.passend(&karte.grenzen)).filter(|t| *t != Taktung::default());
+    let stand = |s: Taktstand| k.status.lock().unwrap().takt = s;
+    let aufgeben = |s: Taktstand| {
+        // Nur, wenn nicht gerade etwas Neues gewählt wurde
+        let mut w = k.taktwunsch.lock().unwrap();
+        if *w == gewaehlt {
+            *w = None;
+            k.status.lock().unwrap().takt = s;
+        }
+    };
+    let freigeben = |hat: &mut Uebernommen| {
+        let e = hat.takt_freigeben(karte);
+        hat.melden(k, e);
+    };
+    let Some(neu) = wunsch else {
+        if hat.takt() {
+            freigeben(hat);
+            if !hat.takt() {
+                k.log(tx("Grafikkarte: Takt wieder wie ab Werk", "Graphics card: clocks back to factory settings"));
+            }
+        }
+        *ist = None;
+        if gewaehlt.is_some() {
+            stand(if blockiert { Taktstand::Wartet } else { Taktstand::Aus });
+        }
+        return;
+    };
+    if let Some((alt, gemeldet)) = ist.as_ref().filter(|i| i.0 == neu) {
+        let weg = STELLEN.iter().any(|s| alt.wert(*s) != 0 && gemeldet[*s as usize].is_some() && karte.takt_lesen(*s).is_some_and(|j| Some(j) != gemeldet[*s as usize]));
+        if weg {
+            k.takt_sperren(true);
+            freigeben(hat);
+            *ist = None;
+            aufgeben(Taktstand::Verloren);
+            k.melden(tx("Die Übertaktung der Grafikkarte ist aus: Der Treiber hat neu gestartet, oder ein anderes Programm hat die Werte geändert.", "Graphics card overclocking is off: the driver restarted, or another program changed the values."));
+        }
+        return;
+    }
+    let alt = ist.take().map_or(Taktung::default(), |i| i.0);
+    match karte.takten(&alt, &neu, |s| hat.merken(s.map_or(HOECHSTTAKT, teil), true)) {
+        Ok(()) => {
+            for s in STELLEN.into_iter().filter(|s| neu.wert(*s) == 0) {
+                hat.merken(teil(s), false);
+            }
+            if neu.hoechstens == 0 {
+                hat.merken(HOECHSTTAKT, false);
+            }
+            *ist = Some((neu, STELLEN.map(|s| karte.takt_lesen(s))));
+            let mut werte: Vec<String> = STELLEN.into_iter().filter(|s| neu.wert(*s) != 0).map(|s| format!("{} {:+} {}", s.name(), neu.wert(s), karte.grenzen.takt[s as usize].map_or("", |b| b.einheit))).collect();
+            if neu.hoechstens > 0 {
+                werte.push(tf!("höchstens {} MHz", "at most {} MHz", neu.hoechstens));
+            }
+            k.log(&tf!("Grafikkarte übertaktet: {}", "Graphics card overclocked: {}", werte.join(", ")));
+            stand(Taktstand::An(neu));
+        }
+        Err(e) => {
+            k.log(&tf!("FEHLER Grafikkarte: {e}", "ERROR Graphics card: {e}"));
+            freigeben(hat);
+            aufgeben(Taktstand::Fehler(e));
+        }
     }
 }
 
@@ -1199,25 +1362,45 @@ fn grafik_schleife(k: Arc<Kern>) {
     let mut hat = Uebernommen::neu(k.ordner.join("grafik-uebernommen.txt"));
     let mut glatt: Option<f64> = None;
     let mut gesetzt: Option<(i32, Instant)> = None;
+    let mut angewendet: Angewendet = None;
+    let mut blind = 0;
+    if hat.takt() {
+        k.takt_sperren(true);
+        k.melden(tx("Frostwave wurde mit übertakteter Grafikkarte nicht sauber beendet. Die Übertaktung bleibt deshalb aus.", "Frostwave did not close properly while the graphics card was overclocked. Overclocking therefore stays off."));
+    }
+    let g = k.stand().k.grafik.clone();
+    if g.takt_verstanden && g.takt_beim_start && g.takt != Taktung::default() {
+        if k.takt_gesperrt() {
+            k.status.lock().unwrap().takt = Taktstand::Gesperrt;
+        } else {
+            k.taktwunsch.lock().unwrap().get_or_insert(g.takt);
+        }
+    } else if hat.takt() {
+        k.status.lock().unwrap().takt = Taktstand::Gesperrt;
+    }
     loop {
         let s = k.stand();
         if neustart != k.neustarts.load(Relaxed) {
             // Nach dem Energiesparmodus regelt die Karte wieder selbst, bis der nächste Befehl kommt
-            (neustart, karte, gesetzt, glatt) = (k.neustarts.load(Relaxed), None, None, None);
+            (neustart, karte, gesetzt, glatt, angewendet) = (k.neustarts.load(Relaxed), None, None, None, None);
         }
         let steuern = s.aktiv(geraete::GRAFIK);
         let lesen = steuern || s.geraete.iter().any(|g| g.id == geraete::GRAFIK && g.weg == Weg::Messen);
-        if karte.is_none() && (lesen || hat.luefter || hat.leistung) {
+        if karte.is_none() && (lesen || !hat.teile.is_empty()) {
             karte = Karte::neu();
         }
         let werte = karte.as_ref().filter(|_| lesen).map(|c| (c.werte(), c.grenzen));
         let g = &s.k.grafik;
+        let blockiert = k.herstellerprogramme.load(Relaxed) & GRAFIKPROGRAMM != 0;
         let gewollt = steuern && (g.luefter != Luefterart::Automatik || g.leistung != 100);
         if let Some(c) = &karte {
-            if !gewollt || k.herstellerprogramme.load(Relaxed) & GRAFIKPROGRAMM != 0 {
+            takt_regeln(&k, c, steuern, blockiert, &mut hat, &mut angewendet);
+            if !gewollt || blockiert {
                 gesetzt = None;
-                if let Err(e) = hat.alles_freigeben(c) {
-                    k.log(&tf!("FEHLER Grafikkarte: {e}", "ERROR Graphics card: {e}"));
+                if hat.hat(LUEFTER) || hat.hat(LEISTUNGSGRENZE) {
+                    let e = hat.leistung_freigeben(c);
+                    let e = hat.luefter_freigeben(c).and(e);
+                    hat.melden(&k, e);
                 }
             }
         }
@@ -1231,7 +1414,7 @@ fn grafik_schleife(k: Arc<Kern>) {
                             let schritt = if g.luefter == Luefterart::Kurve { 2 } else { 1 };
                             // Ab und zu auffrischen, falls der Treiber zwischendurch neu gestartet ist
                             if gesetzt.is_none_or(|(alt, seit)| (p - alt).abs() >= schritt || p != alt && p == grenzen.prozent.1 || seit.elapsed() > Duration::from_secs(60)) {
-                                hat.merken(true, hat.leistung);
+                                hat.merken(LUEFTER, true);
                                 c.luefter_setzen(p)?;
                                 if gesetzt.is_none() {
                                     k.log(&tf!("Grafikkarte: Lüfter übernommen, {p} %", "Graphics card: fans taken over, {p} %"));
@@ -1244,18 +1427,18 @@ fn grafik_schleife(k: Arc<Kern>) {
                             hat.luefter_freigeben(c)?;
                         }
                     }
-                    if let Some((min, max)) = grenzen.leistung_prozent().filter(|_| g.leistung != 100 || hat.leistung) {
+                    if let Some((min, max)) = grenzen.leistung_prozent().filter(|_| g.leistung != 100 || hat.hat(LEISTUNGSGRENZE)) {
                         let p = g.leistung.clamp(min, max);
-                        hat.merken(hat.luefter, true);
+                        hat.merken(LEISTUNGSGRENZE, true);
                         if c.leistung_setzen(p)? {
                             k.log(&tf!("Grafikkarte: Leistungsgrenze {p} %", "Graphics card: power limit {p} %"));
                         }
-                        hat.merken(hat.luefter, p != 100);
+                        hat.merken(LEISTUNGSGRENZE, p != 100);
                     }
                     Ok(())
                 });
                 // Ohne Regelung soll kein alter Wert stehen bleiben
-                if !ok && hat.luefter {
+                if !ok {
                     gesetzt = None;
                     let _ = hat.luefter_freigeben(c);
                 }
@@ -1266,15 +1449,17 @@ fn grafik_schleife(k: Arc<Kern>) {
             }
         }
         k.status.lock().unwrap().grafik = werte.map(|(werte, grenzen)| Grafikstand { werte, grenzen, soll: gesetzt.map(|g| g.0) });
-        // Nach einem Treiberwechsel ist die alte Verbindung tot
-        if karte.is_some() && !hat.luefter && !hat.leistung && (!lesen || werte.is_some_and(|w| w.0.temperatur.is_none())) {
-            karte = None;
+        // Nach einem Treiberwechsel oder -absturz ist die alte Verbindung tot
+        blind = if werte.is_some_and(|w| w.0.temperatur.is_none()) { blind + 1 } else { 0 };
+        if hat.teile.is_empty() && (!lesen || blind > 0) || blind >= 5 {
+            (karte, blind) = (None, 0);
         }
         if k.ende.warten(RUNDE_MS) {
             break;
         }
     }
-    if let Some(Err(e)) = karte.map(|c| hat.alles_freigeben(&c)) {
+    // War die Verbindung gerade weg, noch ein letzter Versuch
+    if let Some(Err(e)) = karte.or_else(|| if hat.teile.is_empty() { None } else { Karte::neu() }).map(|c| hat.alles_freigeben(&c)) {
         k.log(&tf!("FEHLER Grafikkarte: {e}", "ERROR Graphics card: {e}"));
     }
 }
