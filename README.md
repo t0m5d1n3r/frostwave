@@ -34,6 +34,7 @@
 | 🌊 **One wave, many brands** | Lian Li fans, ASUS board, G.Skill memory and ROG keyboard run in step. OpenRGB adds more. |
 | 🪶 **Hardly noticeable** | Written in Rust. About 1 % of the processor while you play. |
 | 🔒 **Leaves Windows alone** | Installs no driver and no service. |
+| 🔎 **Finds out what is missing** | Frostwave lists what it cannot control yet and writes a report, so support can be added. |
 | 📴 **Never goes online** | No account, no telemetry, no ads. The code is open, so you can check. |
 
 > [!IMPORTANT]
@@ -81,12 +82,21 @@ New Lian Li wireless fans? Frostwave finds them and pairs them with one click, w
 
 <p align="center"><img src="bilder/setup-en.webp" width="560" alt="Animation of setup with example devices: search, pick devices, choose options, done"></p>
 
+### Hardware missing? Frostwave notices
+
+You don't have to look anything up. The System page lists by itself which devices Frostwave has found but cannot control yet.
+
+1. **View:** one click shows you the whole report as text. Serial numbers, user name and PC name are not in it.
+2. **Copy:** the second click copies it and opens the form on GitHub.
+3. **Send:** you paste it and send it yourself. Frostwave sends nothing.
+
+Your report shows whether and how support for your device can be added.
+
 ### And also
 
 - **Four profiles:** automatic, quiet, performance and manual, also on keyboard shortcuts.
 - **Cooling curves** you shape by dragging.
 - **Dark when you are away:** lights go off when the PC is locked, when the screen is off or on a schedule.
-- **Report hardware:** Frostwave finds out by itself what it cannot control yet and writes a report that helps to add it. You read the report first and send it yourself.
 - **English and German:** follows Windows, or switch it yourself.
 
 ## Quick start

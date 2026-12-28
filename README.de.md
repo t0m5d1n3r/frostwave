@@ -34,6 +34,7 @@
 | 🌊 **Eine Welle, viele Marken** | Lian-Li-Lüfter, ASUS-Mainboard, G.Skill-RAM und ROG-Tastatur laufen im Takt. OpenRGB bringt weitere dazu. |
 | 🪶 **Kaum zu bemerken** | In Rust geschrieben. Etwa 1 % des Prozessors, während du spielst. |
 | 🔒 **Lässt Windows in Ruhe** | Installiert keinen Treiber und keinen Dienst. |
+| 🔎 **Findet selbst, was noch fehlt** | Frostwave listet auf, was es noch nicht steuern kann, und schreibt einen Bericht, damit es eingebaut werden kann. |
 | 📴 **Geht nie ins Internet** | Kein Konto, kein Datensammeln, keine Werbung. Der Code ist offen, du kannst es nachprüfen. |
 
 > [!IMPORTANT]
@@ -81,12 +82,21 @@ Neue Lian-Li-Funklüfter? Frostwave findet sie und koppelt sie mit einem Klick, 
 
 <p align="center"><img src="bilder/setup-de.webp" width="560" alt="Animation des Setups mit Beispielgeräten: suchen, Geräte wählen, Optionen wählen, fertig"></p>
 
+### Deine Hardware fehlt? Frostwave merkt es selbst
+
+Du musst nichts heraussuchen. Auf der Seite System steht von selbst, welche Geräte Frostwave gefunden hat, aber noch nicht steuern kann.
+
+1. **Ansehen:** Ein Klick zeigt dir den ganzen Bericht als Text. Seriennummern, Benutzer- und PC-Name stehen nicht darin.
+2. **Kopieren:** Der zweite Klick kopiert ihn und öffnet das Formular auf GitHub.
+3. **Abschicken:** Du fügst ihn ein und schickst ihn selbst ab. Frostwave sendet nichts.
+
+Mit deinem Bericht lässt sich prüfen, ob und wie dein Gerät eingebaut werden kann.
+
 ### Und außerdem
 
 - **Vier Profile:** Automatik, Leise, Leistung und Manuell, auch per Tastenkürzel.
 - **Kühlkurven,** die du mit der Maus ziehst.
 - **Dunkel, wenn du weg bist:** Das Licht geht aus, wenn der PC gesperrt ist, der Bildschirm aus ist oder nach Zeitplan.
-- **Hardware melden:** Frostwave liest selbst aus, was es noch nicht steuern kann, und schreibt einen Bericht zum Einbauen. Du liest den Bericht vorher und schickst ihn selbst ab.
 - **Deutsch und Englisch:** richtet sich nach Windows oder nach deiner Wahl.
 
 ## Schnellstart
