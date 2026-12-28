@@ -2,7 +2,7 @@
 //! RAM und Tastatur; jedes Gerät wird nur von genau einem davon angesprochen.
 
 use crate::sprache::{self, tf, tx};
-use crate::{anzeige::{self, Messgeraet}, drossel::Drosselschutz, effekte::{self, Animation}, geraete::{self, Geraet, Weg}, konfig::*, lamparray::{self, LampArray}, luefter::*, openrgb::{OpenRgb, Regler, PORT}, ram::{self, RamLicht}, spiele::Spielerkennung, steuerungen::Steuerung, system::*, usblicht::{Aura, Tastatur, SPALTEN}};
+use crate::{anzeige::{self, Messgeraet}, drossel::Drosselschutz, effekte::{self, Animation}, eingabe::{self, Eingabe, Teilgeraet}, geraete::{self, Geraet, Weg}, grafik::{self, Karte}, konfig::*, lamparray::{self, LampArray}, luefter::*, openrgb::{OpenRgb, Regler, PORT}, ram::{self, RamLicht}, spiele::Spielerkennung, steuerungen::Steuerung, system::*, usblicht::{Aura, Tastatur, SPALTEN}};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     fs,
@@ -61,9 +61,31 @@ pub struct Status {
     /// Lian-Li-Lüfter in Reichweite, die nicht zu diesem PC gehören
     pub freie: Vec<Freie>,
     pub kopplung: Koppelstand,
+    pub grafik: Option<Grafikstand>,
+    pub eingaben: Vec<Eingabestand>,
+    /// Letzte Änderung an einer Maus oder Tastatur: Kennung, Nummer und wie es ausging
+    pub eingabe: (String, u8, Koppelstand),
 }
 
-/// Koppeln oder Entkoppeln von Funklüftern
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Grafikstand {
+    pub werte: grafik::Werte,
+    pub grenzen: grafik::Grenzen,
+    /// Von Frostwave eingestellte Lüfterleistung; None = die Karte regelt selbst
+    pub soll: Option<i32>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Eingabestand {
+    pub id: String,
+    pub name: String,
+    /// None, solange das Gerät noch nie geantwortet hat
+    pub teil: Option<Teilgeraet>,
+    /// Warum gerade keine neuen Werte kommen
+    pub hinweis: Option<String>,
+}
+
+/// Koppeln oder Entkoppeln von Funklüftern, ebenso Änderungen an Mäusen und Tastaturen
 #[derive(Clone, Default, PartialEq, Debug)]
 pub enum Koppelstand {
     #[default]
@@ -83,8 +105,8 @@ pub enum Filmstand {
     Fehler(String),
 }
 
-/// Messwerte alle 5 Sekunden: CPU-Temperatur, Lüfter- und Pumpendrehzahl.
-pub type Messung = (i32, i32, i32);
+/// Messwerte alle 5 Sekunden: CPU-Temperatur, Lüfter- und Pumpendrehzahl, GPU-Temperatur.
+pub type Messung = (i32, i32, i32, i32);
 const VERLAUF_LAENGE: usize = 720;
 
 const LCONNECT: u32 = 1;
@@ -93,6 +115,9 @@ const ASUS_LICHT: u32 = 4;
 const KUEHLUNG: u32 = 8;
 /// Kein Konflikt, sondern ein Weg zu weiteren Geräten
 const OPENRGB: u32 = 16;
+const GRAFIKPROGRAMM: u32 = 32;
+/// Ab hier ein Bit je Hersteller von Mäusen und Tastaturen
+const EINGABEPROGRAMME: u32 = 64;
 
 pub struct Kern {
     ordner: PathBuf,
@@ -122,6 +147,11 @@ pub struct Kern {
     film: Mutex<Option<Vec<u8>>>,
     /// Gewünschte Kopplung: Adresse der Gruppe, koppeln oder lösen
     kopplung: Mutex<Option<(String, bool)>>,
+    /// Gewünschte Änderung an Maus oder Tastatur: Kennung, Nummer, DPI, Abtastrate
+    eingabe: Mutex<Option<(String, u8, Option<i32>, Option<i32>)>>,
+    eingabe_wecken: Ereignis,
+    /// Bis wann die Seite mit Maus und Tastatur offen ist; so lange kommen die Werte öfter
+    eingabe_offen: Mutex<Option<Instant>>,
 }
 
 /// Zieldrehzahl je Gruppe und Pumpenleistung.
@@ -215,6 +245,9 @@ impl Kern {
             protokoll: Mutex::new(()),
             film: Default::default(),
             kopplung: Default::default(),
+            eingabe: Default::default(),
+            eingabe_wecken: Ereignis::neu(false),
+            eingabe_offen: Default::default(),
         });
         if let Err(e) = geladen {
             // Die unlesbare Datei aufheben, statt sie beim nächsten Speichern zu überschreiben
@@ -256,6 +289,19 @@ impl Kern {
         self.status.lock().unwrap().kopplung = Koppelstand::Laeuft;
         *self.kopplung.lock().unwrap() = Some((gruppe, verbinden));
         self.wecken.setzen();
+    }
+    /// Stellt DPI und Abtastrate einer Maus oder Tastatur ein.
+    pub fn eingabe_setzen(&self, id: String, nr: u8, dpi: Option<i32>, hz: Option<i32>) {
+        self.status.lock().unwrap().eingabe = (id.clone(), nr, Koppelstand::Laeuft);
+        *self.eingabe.lock().unwrap() = Some((id, nr, dpi, hz));
+        self.eingabe_wecken.setzen();
+    }
+    /// Die Seite mit Maus und Tastatur ist gerade zu sehen.
+    pub fn eingabe_ansehen(&self) {
+        let neu = self.eingabe_offen.lock().unwrap().replace(Instant::now() + Duration::from_secs(3)).is_none_or(|t| t < Instant::now());
+        if neu {
+            self.eingabe_wecken.setzen();
+        }
     }
     /// Eine Datei im Ordner der Einstellungen.
     pub fn datei(&self, name: &str) -> PathBuf {
@@ -348,12 +394,13 @@ impl Kern {
         self.log(&tf!("Gestartet (Version {})", "Started (version {})", env!("CARGO_PKG_VERSION")));
         self.herstellerprogramme_suchen();
         self.anwenden(None);
+        grafik::notfall_einrichten();
         geraetewechsel_melden(|| GERAETE_NEU.store(true, Relaxed));
         let faden = |name: &str, f: fn(Arc<Kern>)| {
             let k = self.clone();
             thread::Builder::new().name(name.into()).stack_size(1024 * 1024).spawn(move || f(k)).expect("Thread")
         };
-        vec![faden("Regelung", regelung), faden("Mainboard", board_schleife), faden("RAM", ram_schleife), faden("Tastatur", tastatur_schleife), faden("RGB-Geräte", lampen_schleife), faden("OpenRGB", openrgb_schleife)]
+        vec![faden("Regelung", regelung), faden("Mainboard", board_schleife), faden("RAM", ram_schleife), faden("Tastatur", tastatur_schleife), faden("RGB-Geräte", lampen_schleife), faden("OpenRGB", openrgb_schleife), faden("Grafikkarte", grafik_schleife), faden("Eingabegeräte", eingabe_schleife)]
     }
 
     /// Beendet die Überwachung; danach gelten wieder die normalen Werte.
@@ -366,12 +413,13 @@ impl Kern {
     fn herstellerprogramme_suchen(&self) {
         let mut gefunden = 0;
         prozesse(|name, _| {
-            gefunden |= match name {
+            gefunden |= eingabe::programm_bit(name, EINGABEPROGRAMME) | match name {
                 "L-Connect-Service.exe" => LCONNECT,
                 "AsusFanControlService.exe" | "AISuite3.exe" | "DipAwayMode.exe" => ASUS_LUEFTER,
                 "LightingService.exe" => ASUS_LICHT,
                 "NZXT CAM.exe" | "iCUE.exe" => KUEHLUNG,
                 "OpenRGB.exe" => OPENRGB,
+                "MSIAfterburner.exe" | "FanControl.exe" | "PrecisionX_x64.exe" | "GPUTweakIII.exe" => GRAFIKPROGRAMM,
                 _ => 0,
             }
         });
@@ -389,6 +437,7 @@ impl Kern {
                 LCONNECT => "L-Connect",
                 ASUS_LUEFTER => tx("die ASUS-Lüftersteuerung", "the ASUS fan control"),
                 KUEHLUNG => "NZXT CAM / iCUE",
+                GRAFIKPROGRAMM => tx("ein anderes Programm für die Grafikkarte", "another graphics card tool"),
                 _ => tx("der ASUS-Lichtdienst", "the ASUS lighting service"),
             }))
         } else {
@@ -502,7 +551,7 @@ fn regelung(k: Arc<Kern>) {
         if runde % 5 == 0 {
             let s = k.status.lock().unwrap();
             let alle: Vec<i32> = s.gruppen.iter().flat_map(|g| g.2.iter().copied()).collect();
-            let messung = (s.cpu.unwrap_or(0), alle.iter().sum::<i32>() / alle.len().max(1) as i32, s.pumpe_upm.unwrap_or(0));
+            let messung = (s.cpu.unwrap_or(0), alle.iter().sum::<i32>() / alle.len().max(1) as i32, s.pumpe_upm.unwrap_or(0), s.grafik.and_then(|g| g.werte.temperatur).unwrap_or(0));
             drop(s);
             let mut v = k.verlauf.lock().unwrap();
             if v.len() == VERLAUF_LAENGE {
@@ -662,7 +711,7 @@ impl Regelung {
 
     /// Auf anderen Mainboards; klappt es nicht, bleibt die Temperatur einfach leer.
     fn temperatur_messen(&mut self, stand: &Stand) -> Option<i32> {
-        if !stand.geraete.iter().any(|g| g.weg == Weg::Messen || g.id == geraete::PUMPE) || self.k.herstellerprogramme.load(Relaxed) & ASUS_LUEFTER != 0 {
+        if !stand.geraete.iter().any(|g| g.id == geraete::BOARD && g.weg == Weg::Messen || g.id == geraete::PUMPE) || self.k.herstellerprogramme.load(Relaxed) & ASUS_LUEFTER != 0 {
             return None;
         }
         let f = self.fuehler.get_or_insert_with(|| Fuehler::neu().ok()).as_ref()?;
@@ -1105,7 +1154,226 @@ fn openrgb_schleife(k: Arc<Kern>) {
     }
 }
 
+// ---- Grafikkarte ----
+
+/// Was Frostwave an der Grafikkarte übernommen hat. Es steht auch in einer Datei: Endet das Programm unsauber, gibt der
+/// nächste Start die Karte frei.
+struct Uebernommen {
+    datei: PathBuf,
+    luefter: bool,
+    leistung: bool,
+}
+impl Uebernommen {
+    fn neu(datei: PathBuf) -> Uebernommen {
+        let t = fs::read_to_string(&datei).unwrap_or_default();
+        Uebernommen { luefter: t.contains("luefter"), leistung: t.contains("leistung"), datei }
+    }
+    fn merken(&mut self, luefter: bool, leistung: bool) {
+        if (luefter, leistung) == (self.luefter, self.leistung) {
+            return;
+        }
+        (self.luefter, self.leistung) = (luefter, leistung);
+        drop(if luefter || leistung { fs::write(&self.datei, format!("{}{}", if luefter { "luefter " } else { "" }, if leistung { "leistung" } else { "" })) } else { fs::remove_file(&self.datei) });
+    }
+    fn luefter_freigeben(&mut self, karte: &Karte) -> Ergebnis<()> {
+        if self.luefter {
+            karte.luefter_freigeben()?;
+            self.merken(false, self.leistung);
+        }
+        Ok(())
+    }
+    fn alles_freigeben(&mut self, karte: &Karte) -> Ergebnis<()> {
+        let luefter = self.luefter_freigeben(karte);
+        if self.leistung {
+            karte.leistung_setzen(100)?;
+            self.merken(self.luefter, false);
+        }
+        luefter
+    }
+}
+
+fn grafik_schleife(k: Arc<Kern>) {
+    const WER: &str = "Grafikkarte";
+    const RUNDE_MS: u32 = 2000;
+    let (mut v, mut karte, mut neustart) = (Versuch::default(), None::<Karte>, 0);
+    let mut hat = Uebernommen::neu(k.ordner.join("grafik-uebernommen.txt"));
+    let mut glatt: Option<f64> = None;
+    let mut gesetzt: Option<(i32, Instant)> = None;
+    loop {
+        let s = k.stand();
+        if neustart != k.neustarts.load(Relaxed) {
+            // Nach dem Energiesparmodus regelt die Karte wieder selbst, bis der nächste Befehl kommt
+            (neustart, karte, gesetzt, glatt) = (k.neustarts.load(Relaxed), None, None, None);
+        }
+        let steuern = s.aktiv(geraete::GRAFIK);
+        let lesen = steuern || s.geraete.iter().any(|g| g.id == geraete::GRAFIK && g.weg == Weg::Messen);
+        if karte.is_none() && (lesen || hat.luefter || hat.leistung) {
+            karte = Karte::neu();
+        }
+        let werte = karte.as_ref().filter(|_| lesen).map(|c| (c.werte(), c.grenzen));
+        let g = &s.k.grafik;
+        let gewollt = steuern && (g.luefter != Luefterart::Automatik || g.leistung != 100);
+        if let Some(c) = &karte {
+            if !gewollt || k.herstellerprogramme.load(Relaxed) & GRAFIKPROGRAMM != 0 {
+                gesetzt = None;
+                if let Err(e) = hat.alles_freigeben(c) {
+                    k.log(&tf!("FEHLER Grafikkarte: {e}", "ERROR Graphics card: {e}"));
+                }
+            }
+        }
+        match (&karte, werte) {
+            (Some(c), Some((w, grenzen))) if gewollt => {
+                // Träge nach unten, damit die Lüfter nicht pendeln
+                glatt = w.temperatur.map(|t| glatt.map_or(t as f64, |alt| alt + (t as f64 - alt) * if t as f64 > alt { 0.3 } else { 0.04 }));
+                let ok = k.versuchen(WER, GRAFIKPROGRAMM, &mut v, || {
+                    match grafik::ziel(g, w.temperatur, glatt.unwrap_or(0.0), grenzen.prozent).filter(|_| grenzen.luefter > 0) {
+                        Some(p) => {
+                            let schritt = if g.luefter == Luefterart::Kurve { 2 } else { 1 };
+                            // Ab und zu auffrischen, falls der Treiber zwischendurch neu gestartet ist
+                            if gesetzt.is_none_or(|(alt, seit)| (p - alt).abs() >= schritt || p != alt && p == grenzen.prozent.1 || seit.elapsed() > Duration::from_secs(60)) {
+                                hat.merken(true, hat.leistung);
+                                c.luefter_setzen(p)?;
+                                if gesetzt.is_none() {
+                                    k.log(&tf!("Grafikkarte: Lüfter übernommen, {p} %", "Graphics card: fans taken over, {p} %"));
+                                }
+                                gesetzt = Some((p, Instant::now()));
+                            }
+                        }
+                        None => {
+                            gesetzt = None;
+                            hat.luefter_freigeben(c)?;
+                        }
+                    }
+                    if let Some((min, max)) = grenzen.leistung_prozent().filter(|_| g.leistung != 100 || hat.leistung) {
+                        let p = g.leistung.clamp(min, max);
+                        hat.merken(hat.luefter, true);
+                        if c.leistung_setzen(p)? {
+                            k.log(&tf!("Grafikkarte: Leistungsgrenze {p} %", "Graphics card: power limit {p} %"));
+                        }
+                        hat.merken(hat.luefter, p != 100);
+                    }
+                    Ok(())
+                });
+                // Ohne Regelung soll kein alter Wert stehen bleiben
+                if !ok && hat.luefter {
+                    gesetzt = None;
+                    let _ = hat.luefter_freigeben(c);
+                }
+            }
+            _ => {
+                glatt = None;
+                k.hinweis_weg(WER);
+            }
+        }
+        k.status.lock().unwrap().grafik = werte.map(|(werte, grenzen)| Grafikstand { werte, grenzen, soll: gesetzt.map(|g| g.0) });
+        // Nach einem Treiberwechsel ist die alte Verbindung tot
+        if karte.is_some() && !hat.luefter && !hat.leistung && (!lesen || werte.is_some_and(|w| w.0.temperatur.is_none())) {
+            karte = None;
+        }
+        if k.ende.warten(RUNDE_MS) {
+            break;
+        }
+    }
+    if let Some(Err(e)) = karte.map(|c| hat.alles_freigeben(&c)) {
+        k.log(&tf!("FEHLER Grafikkarte: {e}", "ERROR Graphics card: {e}"));
+    }
+}
+
+// ---- Maus und Tastatur ----
+
+fn eingabe_schleife(k: Arc<Kern>) {
+    const ABSTAND: Duration = Duration::from_secs(60);
+    const ABSTAND_OFFEN: Duration = Duration::from_secs(4);
+    let mut offen: BTreeMap<String, Eingabe> = BTreeMap::new();
+    let (mut gelesen, mut neustart): (BTreeMap<String, Instant>, _) = (BTreeMap::new(), 0);
+    while !k.ende.warten(0) {
+        let s = k.stand();
+        if neustart != k.neustarts.load(Relaxed) {
+            neustart = k.neustarts.load(Relaxed);
+            offen.clear();
+            gelesen.clear();
+        }
+        let da: Vec<(String, String)> = s.geraete.iter().filter(|g| g.weg == Weg::Eingabe && g.gewaehlt(&s.k.geraete)).map(|g| (g.id.clone(), g.name.clone())).collect();
+        let gibt = |id: &String| da.iter().any(|d| d.0 == *id);
+        offen.retain(|id, _| gibt(id));
+        gelesen.retain(|id, _| gibt(id));
+        k.status.lock().unwrap().eingaben.retain(|e| gibt(&e.id));
+
+        if let Some((id, nr, dpi, hz)) = k.eingabe.lock().unwrap().take() {
+            let name = da.iter().find(|d| d.0 == id).map_or("", |d| d.1.as_str());
+            let ergebnis = match (eingabe::stoert(&id, k.herstellerprogramme.load(Relaxed), EINGABEPROGRAMME), offen.get_mut(&id)) {
+                (Some(p), _) => Err(tf!("{p} läuft gerade. Bitte erst beenden.", "{p} is running. Please close it first.")),
+                (_, None) => Err(tx("Das Gerät ist gerade nicht erreichbar", "The device is not available right now").into()),
+                (_, Some(e)) => e.setzen(nr, dpi, hz),
+            };
+            let werte = [dpi.map(|d| format!("{d} DPI")), hz.map(|h| format!("{h} Hz"))].into_iter().flatten().collect::<Vec<_>>().join(", ");
+            let stand = match ergebnis {
+                Ok(()) => {
+                    k.log(&tf!("{name}: {werte} eingestellt", "{name}: set to {werte}"));
+                    Koppelstand::Fertig(tx("Übernommen.", "Applied."))
+                }
+                Err(e) => {
+                    k.log(&tf!("FEHLER {name}: {werte} nicht eingestellt: {e}", "ERROR {name}: {werte} not set: {e}"));
+                    Koppelstand::Fehler(e)
+                }
+            };
+            k.status.lock().unwrap().eingabe = (id.clone(), nr, stand);
+            gelesen.remove(&id);
+        }
+
+        let zu_sehen = k.eingabe_offen.lock().unwrap().is_some_and(|t| t > Instant::now());
+        let abstand = if zu_sehen { ABSTAND_OFFEN } else { ABSTAND };
+        for (id, name) in &da {
+            if gelesen.get(id).is_some_and(|t| t.elapsed() < abstand) {
+                continue;
+            }
+            let ergebnis = if let Some(p) = eingabe::stoert(id, k.herstellerprogramme.load(Relaxed), EINGABEPROGRAMME) {
+                offen.remove(id);
+                Err(tf!("wartet, solange {p} läuft", "waiting while {p} is running"))
+            } else {
+                let e = match offen.remove(id) {
+                    Some(e) => Ok(e),
+                    None => Eingabe::neu(id, name),
+                };
+                e.and_then(|mut e| {
+                    let r = e.lesen();
+                    // Nach dem Aus- und Einstecken taugt die alte Verbindung nichts mehr
+                    if r.as_ref().err().is_none_or(|e| *e == eingabe::schlaeft()) {
+                        offen.insert(id.clone(), e);
+                    }
+                    r
+                })
+            };
+            gelesen.insert(id.clone(), Instant::now());
+            k.eingabe_melden(id, name, ergebnis);
+        }
+        if Ereignis::eines(&[&k.ende, &k.eingabe_wecken], 1000) == Some(0) {
+            break;
+        }
+    }
+}
+
 impl Kern {
+    /// Eine schlafende Maus behält ihre letzten Werte; dazu kommt der Grund, warum es keine neuen gibt.
+    fn eingabe_melden(&self, id: &str, name: &str, ergebnis: Ergebnis<Vec<Teilgeraet>>) {
+        let mut s = self.status.lock().unwrap();
+        let mut alte: Vec<Eingabestand> = s.eingaben.iter().filter(|e| e.id == id).cloned().collect();
+        let neu = match ergebnis {
+            Ok(teile) => teile.into_iter().map(|t| Eingabestand { id: id.into(), name: t.name.clone().unwrap_or(name.into()), teil: Some(t), hinweis: None }).collect(),
+            Err(e) => {
+                if alte.is_empty() {
+                    alte.push(Eingabestand { id: id.into(), name: name.into(), teil: None, hinweis: None });
+                }
+                alte.iter_mut().for_each(|a| a.hinweis = Some(e.clone()));
+                alte
+            }
+        };
+        // Reihenfolge der Kennungen, damit auf der Seite nichts springt
+        s.eingaben.retain(|e| e.id != id);
+        s.eingaben.extend(neu);
+        s.eingaben.sort_by(|a, b| (&a.id, a.teil.as_ref().map(|t| t.nr)).cmp(&(&b.id, b.teil.as_ref().map(|t| t.nr))));
+    }
+
     /// Das Gerät ist abgewählt oder nicht da.
     fn pausieren(&self, wer: &str, s: &Stand) {
         self.hinweis_weg(wer);
@@ -1137,7 +1405,8 @@ mod tests {
         };
         let s = stand(geraete::muster(), &[]);
         assert!([geraete::PUMPE, geraete::AURA, geraete::LIANLI, geraete::RAM, geraete::AZOTH].iter().all(|id| s.aktiv(id)));
-        assert!(s.aktive(Weg::Steuerung).is_empty() && s.aktiv("openrgb:x") && !s.aktiv("hid:1532:00b7"));
+        assert!(s.aktive(Weg::Steuerung).is_empty() && s.aktiv("openrgb:x") && !s.aktiv("hid:3434:0361"));
+        assert!(s.aktiv(geraete::GRAFIK) && s.aktive(Weg::Eingabe) == ["eingabe:1532:00b7"]);
         let s = stand(geraete::muster(), &[(geraete::AURA, false), ("hid:1e71:2007", true)]);
         assert!(!s.aktiv(geraete::AURA) && s.aktive(Weg::Steuerung) == ["hid:1e71:2007"]);
         // Nicht angeschlossen: nur mit ausdrücklicher Wahl, und nie die Pumpe eines anderen Mainboards

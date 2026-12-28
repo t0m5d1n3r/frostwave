@@ -5,8 +5,10 @@ use crate::{
     bericht::{self, Hardware},
     bild,
     effekte::{self, Animation, Farbe, LEDS_JE_LUEFTER},
+    eingabe::{self, Dpi},
     film::{self, Film},
     geraete::{self, Umfang, Weg},
+    grafik::Grenzen,
     kern::{Filmstand, Kern, Koppelstand, Messung, Status},
     konfig::*,
     luefter::{Herkunft, MAX_UPM, MIN_PUMPE, MIN_UPM},
@@ -39,7 +41,11 @@ pub enum Auftrag {
     Koppeln,
 }
 
-const SEITEN: [(&str, char); 6] = [("Übersicht", '\u{E80F}'), ("Kühlung", '\u{E9CA}'), ("Licht", '\u{E793}'), ("Spiele", '\u{E7FC}'), ("System", '\u{E713}'), ("Tastatur", '\u{E765}')];
+const SEITEN: [(&str, char); 8] = [("Übersicht", '\u{E80F}'), ("Kühlung", '\u{E9CA}'), ("Licht", '\u{E793}'), ("Spiele", '\u{E7FC}'), ("System", '\u{E713}'), ("Tastatur", '\u{E765}'), ("Grafikkarte", '\u{E7F4}'), ("Eingabegeräte", '\u{E962}')];
+const GRAFIK: usize = 6;
+pub const EINGABE: usize = 7;
+/// Reihenfolge in der Navigation
+const REIHE: [usize; 8] = [0, 1, GRAFIK, 2, 3, 4, 5, EINGABE];
 pub const PROFILE: [(Profil, &str); 4] = [(Profil::Automatik, "Automatik"), (Profil::Leise, "Leise"), (Profil::Leistung, "Leistung"), (Profil::Manuell, "Manuell")];
 
 pub struct Ansicht {
@@ -68,6 +74,8 @@ pub struct Ansicht {
     film_quelle: Option<std::path::PathBuf>,
     /// Lüftergruppe, zu der gerade nachgefragt wird: koppeln oder lösen
     pub koppelwahl: Option<(String, bool)>,
+    /// Auf der Seite gewählt, aber noch nicht an Maus oder Tastatur übertragen: DPI und Abtastrate
+    eingabewahl: std::collections::BTreeMap<(String, u8), (Option<i32>, Option<i32>)>,
     /// Freiwillige Ergänzung zum Hardware-Bericht
     pub notiz: String,
     /// Wird erst auf der Seite System gelesen, neben der Bedienung
@@ -126,7 +134,7 @@ impl Ansicht {
         skins::eigenen_bauen(&k);
         Ansicht {
             k, status: kern.status(), verlauf: kern.verlauf(), kern, geaendert: false, seite: 0, auftrag: None, ziel: 0,
-            farbe: 0, farbton: None, vorschau: None, vorschau_fuer: None, hintergrund: None, standzeit: None, filme: vec![], filmbilder: vec![], film: 0, film_quelle: None, koppelwahl: None, notiz: String::new(), hardware: Default::default(), hardware_laeuft: false, bericht: Default::default(), zum_bericht: false, offen_seit: std::time::Instant::now(), logo: None, kacheln: vec![], kachelbilder: Default::default(), kacheln_laufen: false, inhalt_hoehe: 0.0, warnung_bild: false, pixel: (0, 0),
+            farbe: 0, farbton: None, vorschau: None, vorschau_fuer: None, hintergrund: None, standzeit: None, filme: vec![], filmbilder: vec![], film: 0, film_quelle: None, koppelwahl: None, eingabewahl: Default::default(), notiz: String::new(), hardware: Default::default(), hardware_laeuft: false, bericht: Default::default(), zum_bericht: false, offen_seit: std::time::Instant::now(), logo: None, kacheln: vec![], kachelbilder: Default::default(), kacheln_laufen: false, inhalt_hoehe: 0.0, warnung_bild: false, pixel: (0, 0),
         }
     }
 
@@ -206,6 +214,8 @@ impl Ansicht {
             1 | 3 => u.kuehlung(),
             2 => u.licht,
             5 => u.display,
+            GRAFIK => u.grafik,
+            EINGABE => u.eingabe,
             _ => true,
         }
     }
@@ -258,6 +268,8 @@ impl Ansicht {
             2 => self.licht(ui, a),
             3 => self.spiele(ui, a),
             5 => self.tastatur(ui, a),
+            GRAFIK => self.grafik(ui, a),
+            EINGABE => self.eingabe(ui, a),
             _ => self.system(ui, a),
         };
         self.inhalt_hoehe = unten - a.y + 26.0;
@@ -281,14 +293,15 @@ impl Ansicht {
         if !Self::sichtbar(self.seite, &u) && !self.status.geraete.is_empty() {
             self.seite_waehlen(ui, 0);
         }
-        let seiten: Vec<usize> = (0..SEITEN.len()).filter(|&n| Self::sichtbar(n, &u) || n == self.seite).collect();
+        let seiten: Vec<usize> = REIHE.into_iter().filter(|&n| Self::sichtbar(n, &u) || n == self.seite).collect();
         let zeile = if seiten.len() > 5 { 42.0 } else { 46.0 };
+        let hoch = (120.0 + seiten.len() as f32 * zeile).max(345.0);
         // Hinter den Einträgen etwas beruhigen, damit sie auf jedem Material lesbar bleiben
         if s.hell {
-            ui.z.verlauf(r(0.0, 0.0, NAV, 345.0), 0.0, &[Ton(1.0, 1.0, 1.0, 0.45), Ton(1.0, 1.0, 1.0, 0.0)], true);
+            ui.z.verlauf(r(0.0, 0.0, NAV, hoch), 0.0, &[Ton(1.0, 1.0, 1.0, 0.45), Ton(1.0, 1.0, 1.0, 0.0)], true);
         } else {
             let dicht = if self.k.skin == skins::EIGENER || s.eckig() { 0.62 } else { 0.34 };
-            ui.z.verlauf(r(0.0, 0.0, NAV, 345.0), 0.0, &[Ton(0.0, 0.0, 0.0, dicht), Ton(0.0, 0.0, 0.0, dicht), Ton(0.0, 0.0, 0.0, 0.0)], true);
+            ui.z.verlauf(r(0.0, 0.0, NAV, hoch), 0.0, &[Ton(0.0, 0.0, 0.0, dicht), Ton(0.0, 0.0, 0.0, dicht), Ton(0.0, 0.0, 0.0, 0.0)], true);
         }
         if let Some((b, _)) = &self.logo {
             ui.z.bild(b, r(20.0, 23.0, 30.0, 30.0));
@@ -353,24 +366,11 @@ impl Ansicht {
             (u.pumpe, tx("Wasserpumpe", "Water pump"), s.pumpe_upm.map_or(strich(), |u| u.to_string()), tx("U/min", "rpm"), if s.pumpe_upm.is_some() { tf!("Leistung {} %", "Power {} %", s.pumpe_soll) } else { tx("nicht gesteuert", "not controlled").into() }),
             (u.kuehlung(), tx("Betrieb", "Mode"), modus.0, "", modus.1),
         ];
+        if let Some(g) = s.grafik.filter(|_| u.grafik) {
+            karten.insert(1, (true, tx("Grafikkarte", "Graphics card"), g.werte.temperatur.map_or(strich(), |t| t.to_string()), "°C", g.werte.auslastung.map_or(String::new(), |l| tf!("Auslastung {l} %", "Load {l} %"))));
+        }
         karten.retain(|k| k.0);
-        let b = (a.b + 16.0) / karten.len().max(1) as f32 - 16.0;
-        for (i, (_, name, wert, einheit, klein)) in karten.iter().enumerate() {
-            let c = r(a.x + i as f32 * (b + 16.0), y, b, 122.0);
-            ui.karte(c);
-            let innen = r(c.x + 18.0, c.y, c.b - 32.0, c.h);
-            ui.leise(name, r(innen.x, c.y + 14.0, innen.b, 20.0), 13.0, Lage::Links);
-            if einheit.is_empty() {
-                ui.titel(wert, r(innen.x, c.y + 38.0, innen.b, 44.0), 21.0, ui.skin.akzent);
-            } else {
-                ui.ziffern(wert, r(innen.x, c.y + 36.0, innen.b, 50.0), 40.0);
-                ui.leise(einheit, r(innen.x, c.y + 52.0, innen.b, 24.0), 13.0, Lage::Rechts);
-            }
-            ui.leise(klein, r(innen.x, c.y + 90.0, innen.b, 20.0), 12.5, Lage::Links);
-        }
-        if !karten.is_empty() {
-            y += 138.0;
-        }
+        y += messkarten(ui, r(a.x, y, a.b, 0.0), &karten.into_iter().map(|k| (k.1, k.2, k.3, k.4)).collect::<Vec<_>>());
         for (wer, text) in &s.hinweise {
             ui.karte(r(a.x, y, a.b, 44.0));
             ui.symbol('\u{E7BA}', r(a.x + 14.0, y, 30.0, 44.0), 16.0, ui.skin.akzent);
@@ -379,7 +379,7 @@ impl Ansicht {
         }
 
         if !u.kuehlung() {
-            let c = ui.kasten(if u.licht { tx("Lüfter oder Pumpe fehlen?", "Fans or pump missing?") } else { tx("Hier gibt es noch nichts zu steuern", "Nothing to control here yet") }, r(a.x, y, a.b, 146.0));
+            let c = ui.kasten(if u.licht || u.grafik || u.eingabe { tx("Lüfter oder Pumpe fehlen?", "Fans or pump missing?") } else { tx("Hier gibt es noch nichts zu steuern", "Nothing to control here yet") }, r(a.x, y, a.b, 146.0));
             ui.absatz(tx("Frostwave zeigt nur, was es auf diesem PC steuern kann. Fehlt etwas, melde deine Hardware, damit sie eingebaut werden kann. Ist ein Gerät in der Liste nur ausgeschaltet, schalte es auf der Seite System ein.", "Frostwave only shows what it can control on this PC. If something is missing, report your hardware so that support can be added. If a device in the list is just switched off, turn it on on the System page."), r(c.x, c.y, c.b, 40.0), 13.0);
             if ui.knopf(id("zum-bericht", 0), r(c.x, c.y + 50.0, 210.0, 34.0), tx("Hardware melden …", "Report hardware …"), true) {
                 self.seite_waehlen(ui, 4);
@@ -389,11 +389,20 @@ impl Ansicht {
         }
 
         let hoehe = (h + ui.scroll - y - 26.0 - 82.0 - 16.0).clamp(190.0, 520.0);
-        let breit = if u.temperatur && u.kuehlung() { (a.b - 16.0) / 2.0 } else { a.b };
-        if u.temperatur {
-            let c = ui.kasten(tx("Temperatur, letzte Stunde (°C)", "Temperature, last hour (°C)"), r(a.x, y, breit, hoehe));
+        let grafik: Vec<i32> = if u.grafik { self.verlauf.iter().map(|m| m.3).collect() } else { vec![] };
+        let warm = u.temperatur || grafik.iter().any(|t| *t > 0);
+        let breit = if warm && u.kuehlung() { (a.b - 16.0) / 2.0 } else { a.b };
+        if warm {
+            let c = ui.kasten(if u.temperatur { tx("Temperatur, letzte Stunde (°C)", "Temperature, last hour (°C)") } else { tx("Grafikkarte, letzte Stunde (°C)", "Graphics card, last hour (°C)") }, r(a.x, y, breit, hoehe));
             let temperatur: Vec<i32> = self.verlauf.iter().map(|m| m.0).collect();
-            self.diagramm(ui, c, &[("CPU", &temperatur, ui.skin.akzent)], 30, 90, 20);
+            let mut reihen = vec![];
+            if grafik.iter().any(|t| *t > 0) {
+                reihen.push(("GPU", &grafik, if u.temperatur { ui.skin.leise } else { ui.skin.akzent }));
+            }
+            if u.temperatur {
+                reihen.push(("CPU", &temperatur, ui.skin.akzent));
+            }
+            self.diagramm(ui, c, &reihen, 30, 90, 20);
         }
         if u.kuehlung() {
             let c = ui.kasten(tx("Drehzahl, letzte Stunde (U/min)", "Speed, last hour (rpm)"), r(a.x + a.b - breit, y, breit, hoehe));
@@ -409,7 +418,7 @@ impl Ansicht {
             }
             self.diagramm(ui, c, &reihen, 0, oben.max(2000), oben.max(2000) / 4);
         }
-        if u.temperatur || u.kuehlung() {
+        if warm || u.kuehlung() {
             y += hoehe + 16.0;
         }
 
@@ -542,6 +551,188 @@ impl Ansicht {
             self.geaendert |= kurve(ui, "kurve-p", r(a.x + a.b - 20.0 - kb, y + 54.0, kb, H - 68.0), tx("Pumpe (%)", "Pump (%)"), &mut self.k.kurve_pumpe, (MIN_PUMPE, 100), 5, 20, t);
         }
         y + H + 16.0
+    }
+
+    // ---- Grafikkarte ----
+
+    fn grafik(&mut self, ui: &mut Ui, a: R) -> f32 {
+        let mut y = a.y;
+        let g = self.status.grafik.unwrap_or_default();
+        let (w, strich) = (g.werte, || "–".to_string());
+        let zahl = |z: Option<i32>| z.map_or(strich(), |z| z.to_string());
+        let mut karten = vec![
+            (tx("Temperatur", "Temperature"), zahl(w.temperatur), "°C", w.takt.map_or(String::new(), |t| tf!("Takt {t} MHz", "Clock {t} MHz"))),
+            (tx("Auslastung", "Load"), zahl(w.auslastung), "%", w.speicher.map_or(String::new(), |(b, v)| tf!("Speicher {},{} von {} GB", "Memory {}.{} of {} GB", b / 1024, b % 1024 * 10 / 1024, (v + 512) / 1024))),
+            match w.watt {
+                Some(l) => (tx("Leistung", "Power"), l.to_string(), "W", g.grenzen.leistung.map_or(String::new(), |l| tf!("Vorgabe {} W", "Default {} W", l.0 / 1000))),
+                None => (tx("Leistung", "Power"), zahl(w.leistung), "%", String::new()),
+            },
+            match w.luefter {
+                Some(l) => (tx("Lüfter", "Fans"), l.to_string(), "%", w.upm.map_or(String::new(), |u| tf!("{u} U/min", "{u} rpm"))),
+                None => (tx("Lüfter", "Fans"), zahl(w.upm), tx("U/min", "rpm"), if w.upm == Some(0) { tx("stehen gerade", "stopped right now").into() } else { String::new() }),
+            },
+        ];
+        karten.retain(|k| k.1 != "–" || k.0 == tx("Temperatur", "Temperature"));
+        y += messkarten(ui, r(a.x, y, a.b, 0.0), &karten);
+
+        let name = self.status.geraete.iter().find(|g| g.id == geraete::GRAFIK).map_or(String::new(), |g| g.name.clone());
+        if !self.status.geraete.iter().any(|g| g.id == geraete::GRAFIK && g.steuerbar()) {
+            let c = ui.kasten(&name, r(a.x, y, a.b, 112.0));
+            ui.absatz(tx("Von dieser Grafikkarte zeigt Frostwave nur Messwerte. Lüfter und Leistung lassen sich bisher nur bei NVIDIA-Karten mit eigenen Lüftern stellen.", "Frostwave only shows readings for this graphics card. Fans and power can currently be set only on NVIDIA cards with their own fans."), r(c.x, c.y, c.b, 40.0), 13.0);
+            return y + 112.0;
+        }
+        if g.grenzen.luefter > 0 {
+            y = self.grafikluefter(ui, r(a.x, y, a.b, 0.0), &g.grenzen, g.soll);
+        }
+        if let Some((min, max)) = g.grenzen.leistung_prozent() {
+            let c = ui.kasten(tx("Leistungsgrenze", "Power limit"), r(a.x, y, a.b, 146.0));
+            let mut p = self.k.grafik.leistung.clamp(min, max);
+            if ui.regler(id("grafik-leistung", 0), r(c.x, c.y, c.b - 330.0, 34.0), &mut p, min, max, 1) {
+                (self.k.grafik.leistung, self.geaendert) = (p, true);
+            }
+            ui.text(&g.grenzen.milliwatt(p).map_or(String::new(), |mw| format!("{p} % · {} W", mw / 1000)), r(c.x + c.b - 315.0, c.y, 160.0, 34.0), 14.0, Lage::Links);
+            if ui.knopf(id("grafik-leistung", 1), r(c.x + c.b - 140.0, c.y, 140.0, 34.0), tx("Vorgabe (100 %)", "Default (100 %)"), self.k.grafik.leistung == 100) && self.k.grafik.leistung != 100 {
+                (self.k.grafik.leistung, self.geaendert) = (100, true);
+            }
+            ui.absatz(tx("Weniger Leistung macht die Karte kühler und leiser und kostet oft nur wenig Tempo. Mehr als erlaubt lässt der Treiber nicht zu. Beim Beenden gilt wieder die Vorgabe.", "Less power makes the card cooler and quieter, often with little loss of speed. The driver never allows more than the card permits. The default returns when Frostwave closes."), r(c.x, c.y + 44.0, c.b, 40.0), 12.5);
+            y += 162.0;
+        }
+        ui.karte(r(a.x, y, a.b, 50.0));
+        ui.leise(&tf!("{name} · Noch nicht an echter Hardware erprobt. Takt und Spannung ändert Frostwave nicht.", "{name} · Not yet tested on real hardware. Frostwave does not change clocks or voltage."), r(a.x + 20.0, y, a.b - 40.0, 50.0), 12.5, Lage::Links);
+        y + 50.0
+    }
+
+    fn grafikluefter(&mut self, ui: &mut Ui, a: R, grenzen: &Grenzen, soll: Option<i32>) -> f32 {
+        const ARTEN: [Luefterart; 3] = [Luefterart::Automatik, Luefterart::Fest, Luefterart::Kurve];
+        let art = self.k.grafik.luefter;
+        let hoch = match art { Luefterart::Automatik => 134.0, Luefterart::Fest => 178.0, Luefterart::Kurve => 400.0 };
+        let c = ui.kasten(tx("Lüfter der Grafikkarte", "Graphics card fans"), r(a.x, a.y, a.b, hoch));
+        let namen = [tx("Automatik der Karte", "Card automatic"), tx("Fester Wert", "Fixed value"), tx("Eigene Kurve", "Own curve")];
+        if let Some(n) = ui.auswahl("grafik-luefter", r(c.x, c.y, 520.0, 36.0), &namen, ARTEN.iter().position(|x| *x == art).unwrap_or(0)) {
+            (self.k.grafik.luefter, self.geaendert, ui.nochmal) = (ARTEN[n], true, true);
+        }
+        ui.leise(&soll.map_or(tx("Die Karte regelt selbst", "The card is in control").into(), |s| tf!("Frostwave stellt {s} %", "Frostwave sets {s} %")), r(c.x + 530.0, c.y, c.b - 530.0, 36.0), 13.0, Lage::Rechts);
+        let y = c.y + 48.0;
+        let (min, max) = (grenzen.prozent.0.max(20), grenzen.prozent.1.max(30));
+        let schutz = tx("Ab 75 °C dreht Frostwave die Lüfter höher, ab 88 °C voll auf, auch wenn hier weniger eingestellt ist. Beim Beenden regelt wieder die Karte.", "From 75 °C Frostwave speeds the fans up, from 88 °C to full, even if less is set here. The card takes over again when Frostwave closes.");
+        match art {
+            Luefterart::Automatik => ui.leise(tx("Frostwave liest nur mit und ändert nichts an der Karte.", "Frostwave only reads and changes nothing on the card."), r(c.x, y, c.b, 24.0), 12.5, Lage::Links),
+            Luefterart::Fest => {
+                ui.text(tx("Leistung in %", "Power in %"), r(c.x, y, 130.0, 34.0), 14.0, Lage::Links);
+                self.geaendert |= ui.zahl("grafik-prozent", 0, c.x + 132.0, y, &mut self.k.grafik.prozent, min, max, 5);
+                ui.absatz(schutz, r(c.x, y + 42.0, c.b, 40.0), 12.5);
+            }
+            Luefterart::Kurve => {
+                self.geaendert |= kurve(ui, "kurve-g", r(c.x, y, c.b, 248.0), tx("Lüfter (%) nach Temperatur der Karte", "Fans (%) by card temperature"), &mut self.k.grafik.kurve, (0, 100), 5, 20, self.status.grafik.and_then(|g| g.werte.temperatur));
+                ui.absatz(schutz, r(c.x, y + 256.0, c.b, 40.0), 12.5);
+            }
+        }
+        a.y + hoch + 16.0
+    }
+
+    // ---- Mäuse und Tastaturen ----
+
+    fn eingabe(&mut self, ui: &mut Ui, a: R) -> f32 {
+        let mut y = a.y;
+        let liste = self.status.eingaben.clone();
+        if liste.is_empty() {
+            ui.karte(r(a.x, y, a.b, 62.0));
+            ui.leise(tx("Geräte werden gelesen …", "Reading devices …"), r(a.x + 20.0, y, a.b - 40.0, 62.0), 13.5, Lage::Links);
+            y += 78.0;
+        }
+        for (i, e) in liste.iter().enumerate() {
+            let Some(t) = &e.teil else {
+                let c = ui.kasten(&e.name, r(a.x, y, a.b, 92.0));
+                ui.leise(e.hinweis.as_deref().unwrap_or(""), r(c.x, c.y, c.b, 30.0), 13.5, Lage::Links);
+                y += 108.0;
+                continue;
+            };
+            let grenzen = t.dpi.grenzen();
+            let (hat_dpi, hat_hz) = (grenzen.is_some(), t.hz.len() > 1);
+            let zeilen = hat_dpi as u8 as f32 + hat_hz as u8 as f32;
+            let unten = if zeilen > 0.0 { 84.0 } else { 0.0 };
+            let hoch = 92.0 + zeilen * 46.0 + unten;
+            let c = ui.kasten(&e.name, r(a.x, y, a.b, hoch));
+            let akku = t.werte.akku.map(|p| if t.werte.laedt { tf!("Akku {p} %, lädt", "Battery {p} %, charging") } else { tf!("Akku {p} %", "Battery {p} %") });
+            ui.text(akku.as_deref().unwrap_or(tx("Kein Akkustand", "No battery level")), r(c.x, c.y, 240.0, 30.0), 14.0, Lage::Links);
+            let hinweis = e.hinweis.clone().map_or(String::new(), |h| tf!("{h}. Gezeigt sind die letzten Werte.", "{h}. Showing the last known values."));
+            ui.leise(&hinweis, r(c.x + 240.0, c.y, c.b - 240.0, 30.0), 12.5, Lage::Rechts);
+            let mut zy = c.y + 42.0;
+
+            let schluessel = (e.id.clone(), t.nr);
+            let mut wahl = self.eingabewahl.get(&schluessel).copied().unwrap_or_default();
+            // Was inzwischen so im Gerät steht, ist keine Änderung mehr
+            if t.lesbar {
+                wahl = (wahl.0.filter(|d| Some(*d) != t.werte.dpi), wahl.1.filter(|h| Some(*h) != t.werte.hz));
+            }
+            if let Some((min, max)) = grenzen {
+                ui.text("DPI", r(c.x, zy, 120.0, 34.0), 14.0, Lage::Links);
+                let mut d = wahl.0.or(t.werte.dpi).unwrap_or(t.dpi.passend(800)).clamp(min, max);
+                let neu = if let Dpi::Liste(l) = &t.dpi {
+                    let mut l = l.clone();
+                    l.sort_unstable();
+                    let namen: Vec<String> = l.iter().map(|d| d.to_string()).collect();
+                    let namen: Vec<&str> = namen.iter().map(|n| n.as_str()).collect();
+                    let da = wahl.0.or(t.werte.dpi).and_then(|d| l.iter().position(|x| *x == d)).unwrap_or(usize::MAX);
+                    ui.auswahl(&format!("dpi{i}"), r(c.x + 132.0, zy, c.b - 132.0, 34.0), &namen, da).inspect(|n| d = l[*n]).is_some()
+                } else {
+                    let schritt = match &t.dpi { Dpi::Bereiche(b) => b.iter().map(|b| b.2).max().unwrap_or(50).max(50), _ => 50 };
+                    let neu = ui.zahl("dpi", i, c.x + 132.0, zy, &mut d, min, max, schritt);
+                    let oben = max.min(6400);
+                    let mut k = d.min(oben);
+                    let zog = oben > min && ui.regler(id("dpi-regler", i), r(c.x + 300.0, zy, c.b - 300.0, 34.0), &mut k, min, oben, schritt);
+                    if zog {
+                        d = k;
+                    }
+                    neu || zog
+                };
+                if neu {
+                    wahl.0 = Some(t.dpi.passend(d));
+                    ui.nochmal = true;
+                }
+                zy += 46.0;
+            }
+            if hat_hz {
+                ui.text(tx("Abtastrate", "Polling rate"), r(c.x, zy, 120.0, 34.0), 14.0, Lage::Links);
+                let namen: Vec<String> = t.hz.iter().map(|h| format!("{h} Hz")).collect();
+                let namen: Vec<&str> = namen.iter().map(|n| n.as_str()).collect();
+                let da = wahl.1.or(t.werte.hz).and_then(|h| t.hz.iter().position(|x| *x == h)).unwrap_or(usize::MAX);
+                if let Some(n) = ui.auswahl(&format!("hz{i}"), r(c.x + 132.0, zy, c.b - 126.0, 34.0), &namen, da) {
+                    (wahl.1, ui.nochmal) = (Some(t.hz[n]), true);
+                }
+                zy += 46.0;
+            }
+            if zeilen > 0.0 {
+                let etwas = wahl.0.is_some() || wahl.1.is_some();
+                let (id_status, nr_status, stand) = &self.status.eingabe;
+                let stand = if *id_status == e.id && *nr_status == t.nr { stand.clone() } else { Koppelstand::Ruhe };
+                let laeuft = stand == Koppelstand::Laeuft;
+                if ui.knopf(id("uebernehmen", i), r(c.x, zy, 150.0, 34.0), tx("Übernehmen", "Apply"), etwas && !laeuft) && etwas && !laeuft {
+                    self.kern.eingabe_setzen(e.id.clone(), t.nr, wahl.0, wahl.1);
+                    self.status.eingabe = (e.id.clone(), t.nr, Koppelstand::Laeuft);
+                }
+                let text = match stand {
+                    Koppelstand::Laeuft => tx("Wird übertragen …", "Transferring …").into(),
+                    Koppelstand::Fehler(e) => e,
+                    _ if etwas => tx("Geändert, aber noch nicht übertragen.", "Changed, but not transferred yet.").into(),
+                    Koppelstand::Fertig(_) if !t.lesbar => tx("Gesendet. Ob es angekommen ist, verrät diese Maus nicht.", "Sent. This mouse does not confirm that it arrived.").into(),
+                    Koppelstand::Fertig(t) => t.into(),
+                    Koppelstand::Ruhe if !t.lesbar => tx("Diese Maus verrät nicht, was gerade eingestellt ist.", "This mouse does not report its current settings.").into(),
+                    Koppelstand::Ruhe => String::new(),
+                };
+                ui.leise(&text, r(c.x + 166.0, zy, c.b - 166.0, 34.0), 12.5, Lage::Links);
+                ui.leise(eingabe::haltbarkeit(&e.id), r(c.x, zy + 42.0, c.b, 20.0), 12.5, Lage::Links);
+            }
+            if wahl == (None, None) {
+                self.eingabewahl.remove(&schluessel);
+            } else {
+                self.eingabewahl.insert(schluessel, wahl);
+            }
+            y += hoch + 16.0;
+        }
+        ui.karte(r(a.x, y, a.b, 50.0));
+        ui.leise(tx("Noch nicht an echter Hardware erprobt. Frostwave ändert hier nur etwas, wenn du auf Übernehmen klickst.", "Not yet tested on real hardware. Frostwave only changes something here when you click Apply."), r(a.x + 20.0, y, a.b - 40.0, 50.0), 12.5, Lage::Links);
+        y + 50.0
     }
 
     // ---- Licht ----
@@ -1008,7 +1199,7 @@ impl Ansicht {
                 }
                 let fehlt = self.status.anzeige.iter().find(|(n, w)| w.is_none() && self.k.anzeige.werte.contains(n));
                 let hinweis = match fehlt {
-                    Some((3..=5, _)) => tx("GPU-Werte gibt es nur mit einer NVIDIA-Grafikkarte.", "GPU values need an NVIDIA graphics card."),
+                    Some((3..=5, _)) => tx("Diesen Wert meldet die Grafikkarte nicht.", "The graphics card does not report this value."),
                     Some(_) => tx("Ein Wert ist auf diesem PC nicht messbar.", "One value cannot be measured on this PC."),
                     None => "",
                 };
@@ -1471,4 +1662,28 @@ mod tests {
         assert_eq!([uhrzeit("7"), uhrzeit("730"), uhrzeit("07:05"), uhrzeit("2359")], [Some(420), Some(450), Some(425), Some(1439)]);
         assert_eq!([uhrzeit("24"), uhrzeit("1260"), uhrzeit("")], [None; 3]);
     }
+}
+
+/// Große Werte nebeneinander: Name, Wert, Einheit, Zusatz. Ergebnis: Höhe samt Abstand, 0 ohne Karten
+fn messkarten(ui: &mut Ui, a: R, karten: &[(&str, String, &str, String)]) -> f32 {
+    if karten.is_empty() {
+        return 0.0;
+    }
+    let abstand = if karten.len() > 4 { 12.0 } else { 16.0 };
+    let rand = if karten.len() > 4 { 14.0 } else { 18.0 };
+    let b = (a.b + abstand) / karten.len() as f32 - abstand;
+    for (i, (name, wert, einheit, klein)) in karten.iter().enumerate() {
+        let c = r(a.x + i as f32 * (b + abstand), a.y, b, 122.0);
+        ui.karte(c);
+        let innen = r(c.x + rand, c.y, c.b - 2.0 * rand + 4.0, c.h);
+        ui.leise(name, r(innen.x, c.y + 14.0, innen.b, 20.0), 13.0, Lage::Links);
+        if einheit.is_empty() {
+            ui.titel(wert, r(innen.x, c.y + 38.0, innen.b, 44.0), 21.0, ui.skin.akzent);
+        } else {
+            ui.ziffern(wert, r(innen.x, c.y + 36.0, innen.b, 50.0), 40.0);
+            ui.leise(einheit, r(innen.x, c.y + 52.0, innen.b, 24.0), 13.0, Lage::Rechts);
+        }
+        ui.leise(klein, r(innen.x, c.y + 90.0, innen.b + rand - 6.0, 20.0), 12.5, Lage::Links);
+    }
+    138.0
 }

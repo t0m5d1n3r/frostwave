@@ -1,12 +1,13 @@
 //! Erkennt Mainboard, Lüftersteuerungen, RAM, Tastaturen und Mäuse aller Hersteller. Dabei wird nur gelesen, was
 //! Windows und das BIOS ohnehin wissen; an die Geräte selbst geht nichts.
 
-use crate::{luefter, openrgb::{OpenRgb, Regler, PORT}, sprache::{tf, tx}, steuerungen, system::*};
-use std::collections::BTreeMap;
+use crate::{eingabe, grafik::Karte, luefter, openrgb::{OpenRgb, Regler, PORT}, sprache::{tf, tx}, steuerungen, system::*};
+use std::{collections::BTreeMap, sync::OnceLock};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Art {
     Mainboard,
+    Grafik,
     Luefter,
     Ram,
     Tastatur,
@@ -24,6 +25,10 @@ pub enum Weg {
     /// Offener Standard für Licht (HID LampArray, in Windows „Dynamische Beleuchtung“)
     LampArray,
     OpenRgb,
+    /// NVIDIA-Grafikkarte: Messwerte, Lüfter und Leistungsgrenze
+    Grafik,
+    /// Maus oder Tastatur: Akku, DPI und Abtastrate
+    Eingabe,
     /// Nur Messwerte
     Messen,
     Erkannt,
@@ -37,6 +42,7 @@ pub struct Geraet {
     pub weg: Weg,
 }
 
+pub const GRAFIK: &str = "grafikkarte";
 pub const PUMPE: &str = "mainboard-pumpe";
 pub const BOARD: &str = "mainboard";
 pub const AURA: &str = "aura";
@@ -64,6 +70,10 @@ impl Geraet {
             Weg::Steuerung => tx("Lüfter · noch nicht am Gerät erprobt", "Fans · not yet tested on real hardware"),
             Weg::LampArray => tx("Licht · offener Standard", "Lights · open standard"),
             Weg::OpenRgb => tx("Licht · über OpenRGB", "Lights · through OpenRGB"),
+            Weg::Grafik => tx("Messwerte und Lüfter · noch nicht am Gerät erprobt", "Readings and fans · not yet tested on real hardware"),
+            Weg::Eingabe if self.art == Art::Tastatur => tx("Akku und Abtastrate · noch nicht am Gerät erprobt", "Battery and polling rate · not yet tested on real hardware"),
+            Weg::Eingabe => tx("Akku, DPI, Abtastrate · noch nicht am Gerät erprobt", "Battery, DPI, polling rate · not yet tested on real hardware"),
+            Weg::Messen if self.id == GRAFIK => tx("Nur Messwerte", "Readings only"),
             Weg::Messen => tx("Nur Temperatur", "Temperature only"),
             Weg::Erkannt if self.art == Art::Luefter => tx("Erkannt, noch nicht steuerbar", "Detected, no control yet"),
             Weg::Erkannt => tx("Erkannt · evtl. über OpenRGB steuerbar", "Detected · may work through OpenRGB"),
@@ -77,6 +87,7 @@ impl Geraet {
 pub fn symbol(a: Art) -> char {
     match a {
         Art::Mainboard => '\u{E950}',
+        Art::Grafik => '\u{E7F4}',
         Art::Luefter => '\u{E9CA}',
         Art::Ram => '\u{E964}',
         Art::Tastatur => '\u{E765}',
@@ -88,6 +99,7 @@ pub fn symbol(a: Art) -> char {
 pub fn art_name(a: Art) -> &'static str {
     match a {
         Art::Mainboard => tx("Mainboard", "Motherboard"),
+        Art::Grafik => tx("Grafikkarte", "Graphics card"),
         Art::Luefter => tx("Lüfter", "Fans"),
         Art::Ram => tx("RAM", "Memory"),
         Art::Tastatur => tx("Tastatur", "Keyboard"),
@@ -106,12 +118,14 @@ pub struct Umfang {
     pub licht: bool,
     pub luefterlicht: bool,
     pub display: bool,
+    pub grafik: bool,
+    pub eingabe: bool,
 }
 impl Umfang {
     pub fn von(geraete: &[Geraet], wahl: &BTreeMap<String, bool>) -> Umfang {
         if geraete.is_empty() {
             // Das Mainboard steht immer in der Liste; ist sie leer, läuft die erste Suche noch
-            return Umfang { luefter: true, pumpe: true, temperatur: true, licht: true, luefterlicht: true, display: false };
+            return Umfang { luefter: true, pumpe: true, temperatur: true, licht: true, luefterlicht: true, display: false, grafik: false, eingabe: false };
         }
         let an = |id: &str| geraete.iter().any(|g| g.id == id && g.gewaehlt(wahl));
         let weg = |w: Weg| geraete.iter().filter(move |g| g.weg == w && g.gewaehlt(wahl));
@@ -119,10 +133,12 @@ impl Umfang {
         Umfang {
             luefter,
             pumpe,
-            temperatur: geraete.iter().any(|g| g.id == PUMPE || g.weg == Weg::Messen),
+            temperatur: geraete.iter().any(|g| g.id == PUMPE || g.id == BOARD && g.weg == Weg::Messen),
             licht: [LIANLI, AURA, RAM, AZOTH].into_iter().any(an) || weg(Weg::LampArray).chain(weg(Weg::OpenRgb)).next().is_some(),
             luefterlicht: an(LIANLI),
             display: an(AZOTH),
+            grafik: an(GRAFIK) || geraete.iter().any(|g| g.id == GRAFIK && g.weg == Weg::Messen),
+            eingabe: weg(Weg::Eingabe).next().is_some(),
         }
     }
     pub fn kuehlung(&self) -> bool {
@@ -182,6 +198,9 @@ pub fn suchen() -> Vec<Geraet> {
         (_, true) => g(BOARD, Art::Mainboard, board_name.clone(), Weg::Messen),
         _ => g(BOARD, Art::Mainboard, board_name.clone(), Weg::Erkannt),
     });
+    if let Some((name, stellbar)) = grafikkarte() {
+        v.push(g(GRAFIK, Art::Grafik, name.clone(), if *stellbar { Weg::Grafik } else { Weg::Messen }));
+    }
     if luefter::angeschlossen() {
         v.push(g(LIANLI, Art::Luefter, tx("Lian Li Funklüfter", "Lian Li wireless fans").into(), Weg::Eigen));
     }
@@ -190,6 +209,7 @@ pub fn suchen() -> Vec<Geraet> {
     }
 
     // Ein USB-Gerät hat meist mehrere Schnittstellen; zusammen ergeben sie einen Eintrag
+    let mut am_kabel = vec![];
     let mut usb: BTreeMap<(u16, u16), Vec<HidAngaben>> = BTreeMap::new();
     for h in hid_liste().iter().filter_map(|p| hid_angaben(p)) {
         usb.entry((h.vid, h.pid)).or_default().push(h);
@@ -207,6 +227,15 @@ pub fn suchen() -> Vec<Geraet> {
             v.push(g(AZOTH, Art::Tastatur, "ASUS ROG Azoth".into(), Weg::Eigen));
         } else if let Some(name) = steuerungen::bekannt(vid, pid) {
             v.push(g(&id, Art::Luefter, name.into(), Weg::Steuerung));
+        } else if let Some((name, art, kabel)) = eingabe::bekannt(vid, pid, &teile, art) {
+            if lampen {
+                v.push(g(&id, art, name.clone(), Weg::LampArray));
+            }
+            let id = format!("{}{vid:04x}:{pid:04x}", eingabe::VORSATZ);
+            if kabel {
+                am_kabel.push((id.clone(), name.clone()));
+            }
+            v.push(g(&id, art, name, Weg::Eingabe));
         } else if lampen {
             v.push(g(&id, art.unwrap_or(Art::Weitere), benennen(&firma, &produkt, tx("RGB-Gerät", "RGB device")), Weg::LampArray));
         } else if let Some(art) = art {
@@ -215,8 +244,20 @@ pub fn suchen() -> Vec<Geraet> {
             v.push(g(&id, Art::Luefter, benennen(&firma, &produkt, tx("Steuerung", "controller")), Weg::Erkannt));
         }
     }
+    // Hängt eine Funkmaus zum Laden am Kabel, schweigt ihr Empfänger; es zählt dann nur das Kabel
+    v.retain(|g| g.weg != Weg::Eingabe || !am_kabel.iter().any(|(id, name)| *name == g.name && *id != g.id));
     v.sort_by_key(|g| g.art);
     v
+}
+
+/// Name der Grafikkarte, und ob sich an ihr etwas stellen lässt. Einmal gefunden, bleibt es dabei.
+fn grafikkarte() -> Option<&'static (String, bool)> {
+    static KARTE: OnceLock<(String, bool)> = OnceLock::new();
+    if KARTE.get().is_none() {
+        let k = Karte::neu()?;
+        let _ = KARTE.set((k.name.clone(), k.nvidia() && (k.grenzen.luefter > 0 || k.grenzen.leistung_prozent().is_some())));
+    }
+    KARTE.get()
 }
 
 /// Ergänzt, was OpenRGB bedienen kann. Geräte, für die Frostwave selbst einen Weg hat, bleiben dabei: Zwei Programme am
@@ -254,12 +295,14 @@ pub fn muster() -> Vec<Geraet> {
     vec![
         g(PUMPE, Art::Mainboard, "ROG CROSSHAIR VIII DARK HERO", Weg::Eigen),
         g(AURA, Art::Mainboard, tx("ASUS Aura und RGB-Anschlüsse", "ASUS Aura and RGB headers"), Weg::Eigen),
+        g(GRAFIK, Art::Grafik, "NVIDIA GeForce RTX 3090", Weg::Grafik),
         g(LIANLI, Art::Luefter, tx("Lian Li Funklüfter", "Lian Li wireless fans"), Weg::Eigen),
         g("hid:1e71:2007", Art::Luefter, "NZXT Kraken X", Weg::Steuerung),
         g(RAM, Art::Ram, "4 × G.Skill F4-3600C14-8GTZNB", Weg::Eigen),
         g(AZOTH, Art::Tastatur, "ASUS ROG Azoth", Weg::Eigen),
         g("openrgb:x", Art::Maus, "Logitech G502 HERO", Weg::OpenRgb),
-        g("hid:1532:00b7", Art::Maus, "Razer DeathAdder V3 Pro", Weg::Erkannt),
+        g("eingabe:1532:00b7", Art::Maus, "Razer DeathAdder V3 Pro", Weg::Eingabe),
+        g("hid:3434:0361", Art::Tastatur, "Keychron Q6", Weg::Erkannt),
     ]
 }
 
@@ -377,18 +420,23 @@ mod tests {
     fn nur_vorhandenes_zeigen() {
         let g = |id: &str, weg| Geraet { id: id.into(), art: Art::Weitere, name: String::new(), weg };
         let keine = BTreeMap::new();
-        let nichts = Umfang { luefter: false, pumpe: false, temperatur: false, licht: false, luefterlicht: false, display: false };
+        let nichts = Umfang { luefter: false, pumpe: false, temperatur: false, licht: false, luefterlicht: false, display: false, grafik: false, eingabe: false };
         // Ein PC, auf dem Frostwave nur erkennt
         assert_eq!(Umfang::von(&[g(BOARD, Weg::Erkannt), g(RAM, Weg::Erkannt), g("hid:1532:00b7", Weg::Erkannt)], &keine), nichts);
         // Der PC des Entwicklers, und derselbe mit abgewählter Tastatur
         let eigene = [g(PUMPE, Weg::Eigen), g(AURA, Weg::Eigen), g(LIANLI, Weg::Eigen), g(RAM, Weg::Eigen), g(AZOTH, Weg::Eigen)];
-        let alles = Umfang { luefter: true, pumpe: true, temperatur: true, licht: true, luefterlicht: true, display: true };
+        let alles = Umfang { luefter: true, pumpe: true, temperatur: true, licht: true, luefterlicht: true, display: true, grafik: false, eingabe: false };
         assert_eq!(Umfang::von(&eigene, &keine), alles);
         assert_eq!(Umfang::von(&eigene, &BTreeMap::from([(AZOTH.into(), false)])), Umfang { display: false, ..alles });
         // Ungetestete Kühlung zählt erst, wenn sie eingeschaltet ist
         let kraken = [g(BOARD, Weg::Messen), g("hid:1e71:2007", Weg::Steuerung), g("openrgb:x", Weg::OpenRgb)];
         assert_eq!(Umfang::von(&kraken, &keine), Umfang { temperatur: true, licht: true, ..nichts });
         assert_eq!(Umfang::von(&kraken, &BTreeMap::from([("hid:1e71:2007".into(), true)])), Umfang { temperatur: true, licht: true, pumpe: true, ..nichts });
+        // Die Temperatur der Grafikkarte ist nicht die des Prozessors
+        assert_eq!(Umfang::von(&[g(BOARD, Weg::Erkannt), g(GRAFIK, Weg::Messen)], &keine), Umfang { grafik: true, ..nichts });
+        let maus = [g(GRAFIK, Weg::Grafik), g("eingabe:1532:00b7", Weg::Eingabe)];
+        assert_eq!(Umfang::von(&maus, &keine), Umfang { grafik: true, eingabe: true, ..nichts });
+        assert_eq!(Umfang::von(&maus, &BTreeMap::from([(GRAFIK.into(), false), ("eingabe:1532:00b7".into(), false)])), nichts);
         // Vor der ersten Suche soll nichts verschwinden und wieder auftauchen
         assert!(Umfang::von(&[], &keine).kuehlung());
     }

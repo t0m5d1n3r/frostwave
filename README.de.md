@@ -66,6 +66,13 @@ Das Display der ROG Azoth läuft ohne Armoury Crate: Temperaturen und Auslastung
 - **Pumpenschutz:** Bleibt die Pumpe stehen, läuft sie mit voller Leistung neu an, und du bekommst eine Warnung.
 - **Vorsichtig mit deiner Hardware:** Ungetestete Kühlgeräte bleiben aus, bis du sie einschaltest.
 
+### Grafikkarte, Maus und Tastatur an einem Ort
+
+- **Grafikkarte:** Temperatur, Auslastung, Leistung und Drehzahl auf einen Blick. Bei NVIDIA stellst du auch die Lüfter, fest oder nach eigener Kurve, und die Leistungsgrenze. Bei Hitze dreht Frostwave immer auf, und beim Beenden regelt wieder die Karte.
+- **Maus und Tastatur:** Akkustand, DPI und Abtastrate ohne das Programm des Herstellers. Geändert wird nur, was du mit einem Klick bestätigst.
+
+Beides ist neu und noch nicht an echten Geräten erprobt.
+
 ### Sieht nach dir aus
 
 Zehn Skins, vom hellen Arktis bis zur Neonstadt bei Nacht. Oder lade dein eigenes Bild: Frostwave schneidet es zu, sucht passende Farben aus und hält die Schrift lesbar.
@@ -125,12 +132,26 @@ Mit deinem Bericht lässt sich prüfen, ob und wie dein Gerät eingebaut werden 
 | 🧪 | NZXT Smart Device V2, RGB & Fan Controller | Lüfter | – | Nein |
 | 🧪 | NZXT Kraken X, Z, 2023 und Elite | Pumpe, außer beim Kraken X auch Lüfter | – | Nein |
 | 🧪 | Rund 170 ASUS-Mainboards, 300er bis 500er Reihe | Nur Temperatur, falls derselbe Lüfterchip verbaut ist | – | Ja |
+| 🧪 | NVIDIA-Grafikkarten aller Marken mit eigenen Lüftern | Messwerte, Lüfter, Leistungsgrenze | Über OpenRGB | Ja, die Lüfter regelt zunächst die Karte |
+| 🧪 | Grafikkarten von AMD und Intel | Nur Messwerte | Über OpenRGB | Ja |
+
+**Mäuse und Tastaturen** (🧪, alle noch nicht an echten Geräten getestet)
+
+| Marke | Akku | DPI | Abtastrate | Umfang |
+|---|:-:|:-:|:-:|---|
+| Razer | Ja | Ja | Ja | Rund 75 Mäuse und 13 Tastaturen, etwa DeathAdder V3 Pro, Viper V2 Pro und BlackWidow V4 |
+| Logitech | Ja | Ja | Ja | Geräte mit HID++ 2.0, am Kabel oder an Lightspeed-, Unifying- und Bolt-Empfängern |
+| Corsair | Ja | Ja | Ja | Geräte mit dem neueren Bragi-Protokoll, etwa Dark Core RGB Pro, K70 Pro und K100 |
+| ASUS | – | Ja | Ja | 20 ROG- und TUF-Mäuse |
+| SteelSeries | – | Nur setzen | Nur setzen | Ältere Rival, Sensei und Kinzu; neuere Modelle fehlen noch |
 
 **Bekannte Grenzen**
 
 - Lüfter an anderen Mainboards lassen sich nicht steuern. Der Lüfterchip ist bei jedem Modell anders belegt, und ein falscher Wert könnte eine Pumpe anhalten.
 - Kühlkurven und Drosselschutz brauchen die Prozessortemperatur. Auf Mainboards, die oben nicht genannt sind, ist sie nicht lesbar, deshalb blendet Frostwave beides dort aus.
 - Geräte ohne Schalter werden nur erkannt, nicht gesteuert.
+- Grafikkarte: Es gibt kein Übertakten und keine Spannungen. Lüfter und Leistungsgrenze gehen nur bei NVIDIA, und nur bei der ersten Karte. Wird Frostwave gewaltsam beendet, behalten die Lüfter ihren letzten Wert, bis Frostwave wieder startet.
+- Mäuse und Tastaturen: Solange Razer Synapse, G HUB, iCUE, Armoury Crate oder SteelSeries GG laufen, wartet Frostwave bei den Geräten dieser Marke. Bei Logitech kann ein Profil im Speicher der Maus die Werte überschreiben.
 - Im Display der Azoth ist Platz für eine Animation, in 16 Graustufen. Längere GIFs werden auf 36 Bilder gekürzt. Getestet ist die Übertragung einer mitgelieferten Animation; eigene GIFs nehmen denselben Weg, wurden aber noch nicht an einer echten Tastatur ausprobiert.
 
 ## Absichtlich klein
@@ -244,6 +265,11 @@ Das Projekt nutzt das Ziel `x86_64-pc-windows-gnu`, dafür muss `dlltool.exe` im
 ## Quellen
 
 - [OpenRGB](https://openrgb.org): LED-Nummern der ROG Azoth, SDK-Protokoll
+- [OpenRazer](https://github.com/openrazer/openrazer): Gerätetabelle und Befehle für Razer
+- [Solaar](https://github.com/pwr-Solaar/Solaar): Befehle für Logitech (HID++ 2.0)
+- [ckb-next](https://github.com/ckb-next/ckb-next): Befehle für Corsair (Bragi)
+- [libratbag](https://github.com/libratbag/libratbag): Gerätetabellen und Befehle für ASUS- und SteelSeries-Mäuse
+- [NVML](https://developer.nvidia.com/management-library-nvml): Schnittstelle für NVIDIA-Grafikkarten
 - [rog-azoth-oled](https://github.com/awesomehy/rog-azoth-oled), rog-azoth-control und azoth-nn: Befehle für das Display der ROG Azoth
 - [Linux-Kernel](https://kernel.org): Befehle aus corsair-cpro, nzxt-smart2, nzxt-kraken3 und nct6775
 - [ArduinoHidForWindows](https://github.com/microsoft/ArduinoHidForWindows): Aufbau der Berichte von HID LampArray

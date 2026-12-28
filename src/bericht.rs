@@ -2,6 +2,7 @@
 //! Nutzer sieht ihn vollständig, kann Zeilen löschen und verschickt ihn selbst. Seriennummern, Namen und Pfade bleiben weg.
 
 use crate::{
+    eingabe,
     geraete::{self, Art, Geraet, Weg},
     luefter,
     sprache::{self, tx},
@@ -108,7 +109,7 @@ fn vid_pid(kennung: &str) -> Option<(u16, u16)> {
 const PROGRAMME: &[(&str, &str)] = &[
     ("L-Connect-Service.exe", "L-Connect"), ("AISuite3.exe", "AI Suite 3"), ("AsusFanControlService.exe", "ASUS Fan Control"), ("LightingService.exe", "ASUS Aura"), ("ArmouryCrate.Service.exe", "Armoury Crate"),
     ("iCUE.exe", "iCUE"), ("NZXT CAM.exe", "NZXT CAM"), ("OpenRGB.exe", "OpenRGB"), ("SignalRgb.exe", "SignalRGB"), ("MSI.CentralServer.exe", "MSI Center"), ("RGBFusion.exe", "RGB Fusion"), ("GCC.exe", "Gigabyte Control Center"),
-    ("RazerAppEngine.exe", "Razer Synapse"), ("Razer Synapse 3.exe", "Razer Synapse"), ("lghub_agent.exe", "Logitech G HUB"), ("SteelSeriesGG.exe", "SteelSeries GG"), ("FanControl.exe", "FanControl"), ("MasterPlus.exe", "MasterPlus"), ("TT RGB Plus.exe", "TT RGB Plus"),
+    ("RazerAppEngine.exe", "Razer Synapse"), ("Razer Synapse 3.exe", "Razer Synapse"), ("lghub_agent.exe", "Logitech G HUB"), ("SteelSeriesGG.exe", "SteelSeries GG"), ("FanControl.exe", "FanControl"), ("MSIAfterburner.exe", "MSI Afterburner"), ("GPUTweakIII.exe", "GPU Tweak III"), ("MasterPlus.exe", "MasterPlus"), ("TT RGB Plus.exe", "TT RGB Plus"),
 ];
 
 pub fn sammeln() -> Hardware {
@@ -204,7 +205,7 @@ fn schon_steuerbar(u: &Usb, geraete: &[Geraet]) -> bool {
     let gibt = |id: &str| geraete.iter().any(|g| g.id == id && g.steuerbar());
     let (vid, pid) = (format!("vid_{:04x}", u.vid), format!("pid_{:04x}", u.pid));
     let openrgb = geraete.iter().filter(|g| g.weg == Weg::OpenRgb).map(|g| g.id.to_lowercase()).any(|id| id.contains(&vid) && id.contains(&pid));
-    openrgb || gibt(&format!("hid:{}", u.kennung())) || match (u.vid, u.pid) {
+    openrgb || ["hid:", eingabe::VORSATZ].iter().any(|v| gibt(&format!("{v}{}", u.kennung()))) || match (u.vid, u.pid) {
         (0x0B05, 0x18F3) => gibt(geraete::AURA),
         (0x0B05, 0x1ACE) => gibt(geraete::AZOTH),
         (0x0416, 0x8040 | 0x8041) => gibt(geraete::LIANLI),
@@ -233,7 +234,9 @@ pub fn offene(h: &Hardware, geraete: &[Geraet]) -> Vec<Offen> {
     let mut usb: Vec<&Usb> = h.usb.iter().filter(|u| gewicht(u) > 0 && !schon_steuerbar(u, geraete)).collect();
     usb.sort_by_key(|u| -gewicht(u));
     v.extend(usb.into_iter().map(|u| Offen { art: u.art.unwrap_or(if KUEHLER.contains(&u.vid) { Art::Luefter } else { Art::Weitere }), name: u.bezeichnung(), kennung: u.kennung(), grafik: false }));
-    v.extend(h.grafik.iter().map(|g| teil(Art::Weitere, g.split(" | ").next().unwrap_or(g), true)));
+    // Gesteuert wird nur eine Karte; weitere bleiben in der Liste
+    let gesteuert = |name: &str| geraete.iter().any(|x| x.weg == Weg::Grafik && x.name == name);
+    v.extend(h.grafik.iter().filter(|g| !gesteuert(g.split(" | ").next().unwrap_or(g))).map(|g| teil(Art::Weitere, g.split(" | ").next().unwrap_or(g), true)));
     v
 }
 
@@ -259,6 +262,7 @@ fn tilgen(text: &str, wort: &str) -> String {
 fn art_schluessel(a: Art) -> &'static str {
     match a {
         Art::Mainboard => "motherboard",
+        Art::Grafik => "graphics card",
         Art::Luefter => "cooling",
         Art::Ram => "memory",
         Art::Tastatur => "keyboard",
@@ -272,7 +276,9 @@ fn weg_schluessel(w: Weg) -> &'static str {
         Weg::Steuerung => "native, untested",
         Weg::LampArray => "lamparray",
         Weg::OpenRgb => "openrgb",
-        Weg::Messen => "temperature only",
+        Weg::Grafik => "native graphics, untested",
+        Weg::Eingabe => "native input, untested",
+        Weg::Messen => "readings only",
         Weg::Erkannt => "no control",
     }
 }
@@ -300,7 +306,7 @@ pub fn text(h: &Hardware, notiz: &str, geraete: &[Geraet], wahl: &BTreeMap<Strin
     abschnitt("detected by frostwave", geraete.iter().map(|g| {
         // Die Kennung von OpenRGB kann eine Seriennummer enthalten, und bei Funkgeräten der Name den Besitzer
         let id = if g.weg == Weg::OpenRgb { "openrgb" } else { &g.id };
-        let name = h.usb.iter().find(|u| g.id == format!("hid:{}", u.kennung()) && u.name == "Bluetooth").map_or_else(|| sauber(&g.name), |u| u.bezeichnung());
+        let name = h.usb.iter().find(|u| g.id.ends_with(&format!(":{}", u.kennung())) && u.name == "Bluetooth").map_or_else(|| sauber(&g.name), |u| u.bezeichnung());
         format!("{id} | {} | {name} | {} | {}", art_schluessel(g.art), weg_schluessel(g.weg), if g.gewaehlt(wahl) { "on" } else { "off" })
     }).collect());
     abschnitt("notes", hinweise.iter().map(|(wer, t)| format!("{wer}: {}", sauber(t))).collect());
@@ -435,6 +441,12 @@ mod tests {
     fn steuerbares_fehlt_in_der_liste() {
         let da = [g("mainboard-pumpe", Art::Mainboard, Weg::Eigen), g("ram", Art::Ram, Weg::Eigen), g("hid:3434:0361", Art::Tastatur, Weg::LampArray), g(r"openrgb:Maus:HID: \\?\hid#VID_1532&PID_00B7&mi_00", Art::Maus, Weg::OpenRgb)];
         assert_eq!(kennungen(&da), ["0b05:19af", "1b1c:0c39", "NVIDIA GeForce RTX 4080"]);
+        let mut karte = g(geraete::GRAFIK, Art::Grafik, Weg::Grafik);
+        karte.name = "NVIDIA GeForce RTX 4080".into();
+        assert_eq!(kennungen(&[karte.clone(), g("eingabe:1532:00b7", Art::Maus, Weg::Eingabe)]), ["0b05:19af", "1b1c:0c39", "3434:0361"]);
+        // Nur Messwerte: Die Karte bleibt offen
+        karte.weg = Weg::Messen;
+        assert!(kennungen(&[karte]).contains(&"NVIDIA GeForce RTX 4080".into()));
     }
 
     #[test]

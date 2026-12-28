@@ -89,6 +89,8 @@ pub fn name(deutsch: &str) -> &str {
         "Lüfter" => "Fans",
         "Neue Lüfter" => "New fans",
         "Tastatur" => "Keyboard",
+        "Grafikkarte" => "Graphics card",
+        "Eingabegeräte" => "Input devices",
         "RAM-LEDs" => "Memory LEDs",
         "Mainboard-LEDs" => "Motherboard LEDs",
         "RGB-Geräte" => "RGB devices",

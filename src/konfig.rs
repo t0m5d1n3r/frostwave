@@ -98,6 +98,33 @@ impl Default for Anzeige {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub enum Luefterart {
+    /// Die Karte regelt selbst; Frostwave liest nur mit
+    #[default]
+    Automatik,
+    Fest,
+    Kurve,
+}
+
+/// Grafikkarte. Mit den Vorgaben schreibt Frostwave nichts an die Karte.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct Grafik {
+    pub luefter: Luefterart,
+    pub prozent: i32,
+    /// Lüfterleistung in Prozent nach der Temperatur der Karte
+    pub kurve: Vec<(i32, i32)>,
+    /// Leistungsgrenze in Prozent der Vorgabe
+    pub leistung: i32,
+}
+
+impl Default for Grafik {
+    fn default() -> Self {
+        Grafik { luefter: Luefterart::Automatik, prozent: 50, kurve: vec![(45, 30), (60, 45), (72, 65), (83, 90)], leistung: 100 }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub enum Profil {
     #[default]
     Automatik,
@@ -175,6 +202,7 @@ pub struct Konfig {
     /// Gewählte und abgewählte Geräte; was hier fehlt, folgt der Vorgabe
     pub geraete: BTreeMap<String, bool>,
     pub anzeige: Anzeige,
+    pub grafik: Grafik,
 }
 
 impl Default for Konfig {
@@ -223,6 +251,7 @@ impl Default for Konfig {
             weitere: Licht::default(),
             geraete: BTreeMap::new(),
             anzeige: Anzeige::default(),
+            grafik: Grafik::default(),
         }
     }
 }
@@ -302,7 +331,9 @@ impl Konfig {
             // Unveränderte Vorgabe von Version 2.0; sie hätte die Pumpe nie unter 20 % gelassen
             self.kurve_pumpe = vorgabe.kurve_pumpe.clone();
         }
-        for (kurve, standard) in [(&mut self.kurve_luefter, vorgabe.kurve_luefter), (&mut self.kurve_pumpe, vorgabe.kurve_pumpe)] {
+        self.grafik.prozent = self.grafik.prozent.clamp(20, 100);
+        self.grafik.leistung = self.grafik.leistung.clamp(20, 150);
+        for (kurve, standard) in [(&mut self.kurve_luefter, vorgabe.kurve_luefter), (&mut self.kurve_pumpe, vorgabe.kurve_pumpe), (&mut self.grafik.kurve, vorgabe.grafik.kurve)] {
             if kurve.len() < 2 || kurve.windows(2).any(|p| p[0].0 >= p[1].0) {
                 *kurve = standard;
             }
